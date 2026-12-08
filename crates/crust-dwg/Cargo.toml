@@ -1,0 +1,18 @@
+[package]
+name = "crust-dwg"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Binary DWG reader and writer for AutoCAD R13 through R2018+"
+
+[dependencies]
+crust-core.workspace = true
+thiserror.workspace = true
+encoding_rs.workspace = true
+md-5.workspace = true
+indexmap.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

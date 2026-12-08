@@ -1,0 +1,17 @@
+[package]
+name = "crust"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Unified ergonomic Rust library for reading, manipulating, and writing DWG and DXF files"
+
+[dependencies]
+crust-core.workspace = true
+crust-dxf.workspace = true
+crust-dwg.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

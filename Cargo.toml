@@ -1,0 +1,42 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/crust-core",
+    "crates/crust-dxf",
+    "crates/crust-dwg",
+    "crates/crust",
+    "crates/crust-cli",
+    "crates/crust-wasm",
+    "crates/crust-napi",
+    "crates/crust-ffi",
+]
+exclude = [
+    "crates/crust-py",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/owallzz/crust"
+
+[workspace.dependencies]
+crust-core = { path = "crates/crust-core", version = "0.1.0" }
+crust-dxf = { path = "crates/crust-dxf", version = "0.1.0" }
+crust-dwg = { path = "crates/crust-dwg", version = "0.1.0" }
+crust = { path = "crates/crust", version = "0.1.0" }
+
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+encoding_rs = "0.8"
+ryu = "1"
+indexmap = { version = "2", features = ["serde"] }
+md-5 = "0.10"
+proptest = "1"
+clap = { version = "4", features = ["derive"] }
+wasm-bindgen = "0.2"
+napi = { version = "3", features = ["napi8", "async", "serde-json"] }
+napi-derive = "3"
+napi-build = "2"

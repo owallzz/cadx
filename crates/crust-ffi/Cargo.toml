@@ -1,0 +1,16 @@
+[package]
+name = "crust-ffi"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "C ABI and C++17 header bindings for crust DWG/DXF library"
+
+[lib]
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+crust.workspace = true
+serde.workspace = true
+serde_json.workspace = true

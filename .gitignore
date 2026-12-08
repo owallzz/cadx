@@ -1,0 +1,36 @@
+# Rust build artifacts
+/target/
+**/target/
+
+# JavaScript / TypeScript / Node / Bun / WASM
+node_modules/
+**/node_modules/
+**/dist/
+**/pkg/
+**/*.node
+**/*.wasm
+packages/crust-ts/wasm/
+packages/crust-ts/native/
+
+# C / C++ / Native binaries
+**/*.dll
+**/*.lib
+**/*.exp
+**/*.pdb
+**/*.exe
+**/*.obj
+
+# Python
+.venv/
+**/.venv/
+__pycache__/
+**/__pycache__/
+*.egg-info/
+**/*.pyd
+**/*.so
+**/*.dylib
+.pytest_cache/
+
+# OS / Editor
+.DS_Store
+Thumbs.db
