@@ -1,0 +1,495 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.1.0-rc.1 or v0.1.0)"
+        required: true
+        type: string
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  validate:
+    name: Validate version & run test gate
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      pep440_version: ${{ steps.meta.outputs.pep440_version }}
+      is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
+      npm_tag: ${{ steps.meta.outputs.npm_tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate tag matches workspace & SDK manifests
+        id: meta
+        run: |
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          python3 - "$TAG" <<'PY'
+          import json, os, re, subprocess, sys, tomllib
+
+          tag = sys.argv[1]
+          if not tag.startswith("v"):
+              sys.exit(f"Tag '{tag}' must start with 'v'")
+          ver = tag[1:]
+          if not re.fullmatch(r"\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\.\d+)?", ver):
+              sys.exit(f"Version '{ver}' does not match X.Y.Z or X.Y.Z-(alpha|beta|rc).N")
+
+          if "-" in ver:
+              base, pre = ver.split("-", 1)
+              kind, num = pre.split(".", 1)
+              pep_map = {"alpha": "a", "beta": "b", "rc": "rc"}
+              pep440 = f"{base}{pep_map[kind]}{num}"
+              npm_tag = kind
+              is_pre = "true"
+          else:
+              pep440 = ver
+              npm_tag = "latest"
+              is_pre = "false"
+
+          cargo = tomllib.load(open("Cargo.toml", "rb"))
+          ws_ver = cargo["workspace"]["package"]["version"]
+          assert ws_ver == ver, f"Cargo.toml workspace.package.version={ws_ver} != {ver}"
+          for dep in ("cadx-core", "cadx-dxf", "cadx-dwg", "cadx-plot", "cadx"):
+              dv = cargo["workspace"]["dependencies"][dep]["version"]
+              assert dv == ver, f"Cargo.toml dep {dep} version={dv} != {ver}"
+
+          py_cargo = tomllib.load(open("crates/cadx-py/Cargo.toml", "rb"))
+          assert py_cargo["package"]["version"] == ver, (
+              f"crates/cadx-py/Cargo.toml version={py_cargo['package']['version']} != {ver}"
+          )
+
+          py_proj = tomllib.load(open("crates/cadx-py/pyproject.toml", "rb"))
+          assert py_proj["project"]["version"] == pep440, (
+              f"crates/cadx-py/pyproject.toml version={py_proj['project']['version']} != {pep440}"
+          )
+
+          pkg_json = json.load(open("packages/cadx-ts/package.json"))
+          assert pkg_json["version"] == ver, (
+              f"packages/cadx-ts/package.json version={pkg_json['version']} != {ver}"
+          )
+
+          pdfs = subprocess.check_output(["git", "ls-files", "*.pdf"], text=True).strip()
+          assert not pdfs, f"Tracked PDF files forbidden in repo: {pdfs}"
+
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write(f"tag={tag}\n")
+              out.write(f"version={ver}\n")
+              out.write(f"pep440_version={pep440}\n")
+              out.write(f"is_prerelease={is_pre}\n")
+              out.write(f"npm_tag={npm_tag}\n")
+          print(f"Validated {tag} (SemVer={ver}, PEP440={pep440}, prerelease={is_pre}, npm_tag={npm_tag})")
+          PY
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Run full Rust tests & Clippy
+        run: |
+          cargo test --workspace --locked
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo check -p cadx-plot -p cadx-wasm --target wasm32-unknown-unknown
+
+  build-native:
+    name: Build Native (${{ matrix.target }})
+    needs: validate
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            archive_ext: tar.gz
+            napi_src: target/release/libcadx_napi.so
+            napi_dest: cadx.linux-x64.node
+            cli_src: target/release/cadx
+            cli_dest: cadx
+            ffi_shared: target/release/libcadx_ffi.so
+            ffi_static: target/release/libcadx_ffi.a
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            archive_ext: tar.gz
+            napi_src: target/release/libcadx_napi.dylib
+            napi_dest: cadx.darwin-arm64.node
+            cli_src: target/release/cadx
+            cli_dest: cadx
+            ffi_shared: target/release/libcadx_ffi.dylib
+            ffi_static: target/release/libcadx_ffi.a
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            archive_ext: zip
+            napi_src: target/release/cadx_napi.dll
+            napi_dest: cadx.win32-x64-msvc.node
+            cli_src: target/release/cadx.exe
+            cli_dest: cadx.exe
+            ffi_shared: target/release/cadx_ffi.dll
+            ffi_static: target/release/cadx_ffi.dll.lib
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build release CLI, FFI, and N-API
+        run: cargo build --release --locked -p cadx-cli -p cadx-ffi -p cadx-napi
+
+      - name: Package Unix CLI & FFI archives + N-API binary
+        if: matrix.archive_ext == 'tar.gz'
+        run: |
+          VER="${{ needs.validate.outputs.version }}"
+          TGT="${{ matrix.target }}"
+          mkdir -p staging/archives staging/napi "staging/cli-$TGT" "staging/ffi-$TGT/include" "staging/ffi-$TGT/lib"
+
+          cp "${{ matrix.cli_src }}" "staging/cli-$TGT/${{ matrix.cli_dest }}"
+          cp README.md LICENSE-MIT LICENSE-APACHE "staging/cli-$TGT/"
+          tar -czf "staging/archives/cadx-$VER-$TGT.tar.gz" -C "staging/cli-$TGT" .
+
+          cp crates/cadx-ffi/include/cadx.h crates/cadx-ffi/include/cadx.hpp "staging/ffi-$TGT/include/"
+          cp "${{ matrix.ffi_shared }}" "${{ matrix.ffi_static }}" "staging/ffi-$TGT/lib/"
+          cp README.md LICENSE-MIT LICENSE-APACHE "staging/ffi-$TGT/"
+          tar -czf "staging/archives/cadx-ffi-$VER-$TGT.tar.gz" -C "staging/ffi-$TGT" .
+
+          cp "${{ matrix.napi_src }}" "staging/napi/${{ matrix.napi_dest }}"
+
+      - name: Package Windows CLI & FFI archives + N-API binary
+        if: matrix.archive_ext == 'zip'
+        shell: pwsh
+        run: |
+          $ver = "${{ needs.validate.outputs.version }}"
+          $tgt = "${{ matrix.target }}"
+          New-Item -ItemType Directory -Force -Path "staging/archives", "staging/napi", "staging/cli-$tgt", "staging/ffi-$tgt/include", "staging/ffi-$tgt/lib" | Out-Null
+
+          Copy-Item "${{ matrix.cli_src }}" "staging/cli-$tgt/${{ matrix.cli_dest }}"
+          Copy-Item README.md, LICENSE-MIT, LICENSE-APACHE "staging/cli-$tgt/"
+          Compress-Archive -Path "staging/cli-$tgt/*" -DestinationPath "staging/archives/cadx-$ver-$tgt.zip"
+
+          Copy-Item crates/cadx-ffi/include/cadx.h, crates/cadx-ffi/include/cadx.hpp "staging/ffi-$tgt/include/"
+          Copy-Item "${{ matrix.ffi_shared }}", "${{ matrix.ffi_static }}" "staging/ffi-$tgt/lib/"
+          Copy-Item README.md, LICENSE-MIT, LICENSE-APACHE "staging/ffi-$tgt/"
+          Compress-Archive -Path "staging/ffi-$tgt/*" -DestinationPath "staging/archives/cadx-ffi-$ver-$tgt.zip"
+
+          Copy-Item "${{ matrix.napi_src }}" "staging/napi/${{ matrix.napi_dest }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-archives-${{ matrix.target }}
+          path: staging/archives/*
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: napi-${{ matrix.target }}
+          path: staging/napi/*
+          if-no-files-found: error
+
+  build-wasm:
+    name: Build WASM Bindings
+    needs: validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Resolve wasm-bindgen version
+        id: wbg
+        run: |
+          WBG_VER=$(python3 -c 'import tomllib; pkgs = tomllib.load(open("Cargo.lock", "rb"))["package"]; print(next(p["version"] for p in pkgs if p["name"] == "wasm-bindgen"))')
+          echo "version=$WBG_VER" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v4
+        id: cache-wbg
+        with:
+          path: ~/.cargo/bin/wasm-bindgen
+          key: ${{ runner.os }}-wasm-bindgen-${{ steps.wbg.outputs.version }}
+
+      - name: Install wasm-bindgen-cli
+        if: steps.cache-wbg.outputs.cache-hit != 'true'
+        run: cargo install --locked wasm-bindgen-cli --version "${{ steps.wbg.outputs.version }}"
+
+      - name: Build cadx-wasm (nodejs & web targets)
+        run: |
+          cargo build --release --locked -p cadx-wasm --target wasm32-unknown-unknown
+          wasm-bindgen target/wasm32-unknown-unknown/release/cadx_wasm.wasm --target nodejs --out-dir staging-wasm/node
+          wasm-bindgen target/wasm32-unknown-unknown/release/cadx_wasm.wasm --target web --out-dir staging-wasm/web
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wasm-bindings
+          path: staging-wasm/
+          if-no-files-found: error
+
+  build-python-wheels:
+    name: Build Python Wheel (${{ matrix.os }})
+    needs: validate
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build wheel via maturin
+        uses: PyO3/maturin-action@v1
+        with:
+          working-directory: crates/cadx-py
+          args: --release --out dist
+          manylinux: auto
+
+      - name: Smoke test wheel
+        shell: bash
+        run: |
+          python -m venv .venv-test
+          if [ -x ".venv-test/Scripts/python.exe" ]; then
+            PY=".venv-test/Scripts/python.exe"
+          else
+            PY=".venv-test/bin/python"
+          fi
+          "$PY" -m pip install --upgrade pip pytest
+          "$PY" -m pip install crates/cadx-py/dist/*.whl
+          "$PY" -m pytest crates/cadx-py/tests/test_cadx.py
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: python-wheels-${{ matrix.os }}
+          path: crates/cadx-py/dist/*.whl
+          if-no-files-found: error
+
+  publish-crates:
+    name: Publish to crates.io
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Verify CARGO_REGISTRY_TOKEN is configured
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: |
+          if [ -z "$CARGO_REGISTRY_TOKEN" ]; then
+            echo "::error::CARGO_REGISTRY_TOKEN secret is empty"
+            exit 1
+          fi
+
+      - name: Publish workspace crates in topological order
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: |
+          VER="${{ needs.validate.outputs.version }}"
+
+          sparse_path() {
+            local name
+            name=$(echo "$1" | tr '[:upper:]' '[:lower:]')
+            local len=${#name}
+            if [ "$len" -eq 1 ] || [ "$len" -eq 2 ]; then
+              echo "$len/$name"
+            elif [ "$len" -eq 3 ]; then
+              echo "3/${name:0:1}/$name"
+            else
+              echo "${name:0:2}/${name:2:2}/$name"
+            fi
+          }
+
+          index_has_version() {
+            local crate="$1"
+            local path
+            path=$(sparse_path "$crate")
+            (curl -sSf -A "cadx-release-ci" "https://index.crates.io/$path" 2>/dev/null || true) | grep -q "\"vers\":\"$VER\""
+          }
+
+          for crate in cadx-core cadx-dxf cadx-dwg cadx-plot cadx cadx-cli; do
+            echo "=== Checking $crate@$VER ==="
+            if index_has_version "$crate"; then
+              echo "$crate@$VER is already on crates.io; skipping."
+              continue
+            fi
+
+            published=0
+            for attempt in $(seq 1 15); do
+              set +e
+              OUT=$(cargo publish -p "$crate" --locked --token "$CARGO_REGISTRY_TOKEN" 2>&1)
+              RC=$?
+              set -e
+              echo "$OUT"
+
+              if [ "$RC" -eq 0 ]; then
+                published=1
+                break
+              fi
+
+              if echo "$OUT" | grep -qiE "already exists|already uploaded"; then
+                echo "$crate@$VER already exists on crates.io."
+                published=1
+                break
+              fi
+
+              if echo "$OUT" | grep -qiE "401|403|unauthorized|forbidden"; then
+                echo "::error::Authentication failed publishing $crate"
+                exit 1
+              fi
+
+              if echo "$OUT" | grep -qiE "429|too many|rate limit|try again|status 429"; then
+                echo "Rate-limited publishing $crate (attempt $attempt/15). Sleeping 120s before retry..."
+                sleep 120
+                continue
+              fi
+
+              echo "::error::cargo publish failed for $crate with non-retryable error"
+              exit "$RC"
+            done
+
+            if [ "$published" -ne 1 ]; then
+              echo "::error::Exhausted retries publishing $crate"
+              exit 1
+            fi
+
+            echo "Waiting for $crate@$VER to appear in crates.io sparse index..."
+            for poll in $(seq 1 36); do
+              if index_has_version "$crate"; then
+                echo "$crate@$VER indexed."
+                break
+              fi
+              sleep 5
+            done
+          done
+
+  publish-npm:
+    name: Publish to npm
+    needs: [validate, build-native, build-wasm]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          registry-url: "https://registry.npmjs.org"
+
+      - uses: oven-sh/setup-bun@v2
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: wasm-bindings
+          path: packages/cadx-ts/wasm
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: napi-*
+          path: packages/cadx-ts/native
+          merge-multiple: true
+
+      - name: Assemble, build, test, and publish cadx on npm
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          VER="${{ needs.validate.outputs.version }}"
+          TAG="${{ needs.validate.outputs.npm_tag }}"
+          if [ -z "$NODE_AUTH_TOKEN" ]; then
+            echo "::error::NPM_TOKEN secret is empty"
+            exit 1
+          fi
+
+          cp README.md LICENSE-MIT LICENSE-APACHE packages/cadx-ts/
+
+          cd packages/cadx-ts
+          bun install
+          bun run build
+          bun run typecheck
+          bun test
+
+          node -e '
+          import("./dist/index.js").then(({ CadDocument, detectFormat }) => {
+            const doc = CadDocument.create("R2018", "native");
+            doc.addCircle([0, 0, 0], 10);
+            const dwg = doc.toDwg("R2018");
+            if (!detectFormat(dwg, "wasm").includes("DWG R2018")) {
+              throw new Error("unexpected wasm format");
+            }
+            const pdf = doc.plotPdf();
+            if (pdf[0] !== 0x25) throw new Error("invalid PDF");
+            doc.dispose();
+            console.log("dist/index.js native + wasm check passed");
+          }).catch((e) => { console.error(e); process.exit(1); });
+          '
+
+          rm -rf node_modules bun.lock package-lock.json
+
+          if npm view "cadx@$VER" version >/dev/null 2>&1; then
+            echo "cadx@$VER already exists on npm; skipping publish."
+          else
+            npm publish --access public --tag "$TAG"
+          fi
+
+  publish-pypi:
+    name: Publish to PyPI
+    needs: [validate, build-python-wheels]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: python-wheels-*
+          path: dist
+          merge-multiple: true
+
+      - name: Publish wheels to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          password: ${{ secrets.PYPI_API_TOKEN }}
+          packages-dir: dist
+          skip-existing: true
+
+  github-release:
+    name: Create GitHub Release
+    needs: [validate, build-native, publish-crates, publish-npm, publish-pypi]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-archives-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        working-directory: release-assets
+        run: sha256sum * > SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.validate.outputs.tag }}
+          name: Release ${{ needs.validate.outputs.tag }}
+          prerelease: ${{ needs.validate.outputs.is_prerelease == 'true' }}
+          generate_release_notes: true
+          files: release-assets/*

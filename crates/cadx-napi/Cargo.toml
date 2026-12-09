@@ -5,6 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+publish = false
 description = "Native Node.js / Bun N-API bindings for cadx DWG/DXF library"
 
 [lib]

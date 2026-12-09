@@ -5,6 +5,9 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
 description = "Pure-Rust, WASM-compatible CAD plotting engine with CTB/STB plot styles, Paper Space viewports, and Vector PDF/PNG/SVG/HP-GL/2 output"
 
 [dependencies]

@@ -5,6 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+publish = false
 description = "C ABI and C++17 header bindings for cadx DWG/DXF library"
 
 [lib]

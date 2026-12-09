@@ -1,0 +1,175 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust:
+    name: Rust (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Run workspace tests
+        run: cargo test --workspace --locked
+
+      - name: Run Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Check WASM targets
+        run: cargo check -p cadx-plot -p cadx-wasm --target wasm32-unknown-unknown
+
+  typescript:
+    name: TypeScript / WASM / N-API
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Resolve wasm-bindgen version
+        id: wbg
+        run: |
+          WBG_VER=$(python3 -c 'import tomllib; pkgs = tomllib.load(open("Cargo.lock", "rb"))["package"]; print(next(p["version"] for p in pkgs if p["name"] == "wasm-bindgen"))')
+          echo "version=$WBG_VER" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v4
+        id: cache-wbg
+        with:
+          path: ~/.cargo/bin/wasm-bindgen
+          key: ${{ runner.os }}-wasm-bindgen-${{ steps.wbg.outputs.version }}
+
+      - name: Install wasm-bindgen-cli
+        if: steps.cache-wbg.outputs.cache-hit != 'true'
+        run: cargo install --locked wasm-bindgen-cli --version "${{ steps.wbg.outputs.version }}"
+
+      - name: Build WASM and N-API binaries
+        run: |
+          cargo build --release --locked -p cadx-wasm --target wasm32-unknown-unknown
+          wasm-bindgen target/wasm32-unknown-unknown/release/cadx_wasm.wasm --target nodejs --out-dir packages/cadx-ts/wasm/node
+          wasm-bindgen target/wasm32-unknown-unknown/release/cadx_wasm.wasm --target web --out-dir packages/cadx-ts/wasm/web
+          cargo build --release --locked -p cadx-napi
+          mkdir -p packages/cadx-ts/native
+          cp target/release/libcadx_napi.so packages/cadx-ts/native/cadx.linux-x64.node
+
+      - name: Build, typecheck, and test @cadx TS SDK
+        working-directory: packages/cadx-ts
+        run: |
+          bun install
+          bun run build
+          bun run typecheck
+          bun test
+
+      - name: Verify Node ESM native + wasm execution and browser bundle
+        working-directory: packages/cadx-ts
+        run: |
+          node -e '
+          import("./dist/index.js").then(({ CadDocument, detectFormat }) => {
+            const doc = CadDocument.create("R2018", "native");
+            doc.addLine([0, 0, 0], [50, 25, 0]);
+            const dwg = doc.toDwg("R2018");
+            if (!detectFormat(dwg, "wasm").includes("DWG R2018")) {
+              throw new Error("unexpected format detection");
+            }
+            const pdf = doc.plotPdf({ paper: "A4" });
+            if (pdf[0] !== 0x25 || pdf[1] !== 0x50) {
+              throw new Error("invalid PDF header");
+            }
+            doc.dispose();
+            console.log("Node ESM check passed, pdf bytes:", pdf.length);
+          }).catch((e) => { console.error(e); process.exit(1); });
+          '
+          bun build src/browser.ts --target browser --outdir /tmp/cadx-browser-bundle
+
+  ffi:
+    name: C & C++17 FFI (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Build release cadx-ffi
+        run: cargo build --release --locked -p cadx-ffi
+
+      - name: Compile and run FFI tests (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p /tmp/cadx-ffi-test
+          cp target/release/libcadx_ffi.so /tmp/cadx-ffi-test/
+          gcc -Wall -Wextra crates/cadx-ffi/tests/c_api_test.c -L/tmp/cadx-ffi-test -lcadx_ffi -Wl,-rpath,/tmp/cadx-ffi-test -o /tmp/cadx-ffi-test/c_api_test
+          g++ -std=c++17 -Wall -Wextra crates/cadx-ffi/tests/cpp_api_test.cpp -L/tmp/cadx-ffi-test -lcadx_ffi -Wl,-rpath,/tmp/cadx-ffi-test -o /tmp/cadx-ffi-test/cpp_api_test
+          /tmp/cadx-ffi-test/c_api_test
+          /tmp/cadx-ffi-test/cpp_api_test
+
+      - name: Compile and run FFI tests (Windows)
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          mkdir build-ffi
+          copy /Y target\release\cadx_ffi.dll build-ffi\cadx_ffi.dll
+          cl /nologo /W4 /Fe:build-ffi\c_api_test.exe /Fo:build-ffi\c_api_test.obj crates\cadx-ffi\tests\c_api_test.c target\release\cadx_ffi.dll.lib
+          cl /nologo /W4 /EHsc /std:c++17 /Fe:build-ffi\cpp_api_test.exe /Fo:build-ffi\cpp_api_test.obj crates\cadx-ffi\tests\cpp_api_test.cpp target\release\cadx_ffi.dll.lib
+          build-ffi\c_api_test.exe
+          build-ffi\cpp_api_test.exe
+
+  python:
+    name: Python (PyO3 / maturin)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build and test cadx Python package
+        run: |
+          python -m pip install --upgrade pip maturin pytest
+          (cd crates/cadx-py && maturin build --release --out ../../dist-py)
+          python -m pip install dist-py/*.whl
+          pytest crates/cadx-py/tests/test_cadx.py
