@@ -1,6 +1,6 @@
 <img src="assets/icon.svg" width="64" height="64" alt="">
 
-# crust
+# cadx
 
 A pure-Rust library, CLI, and multi-language SDK for reading, manipulating, auditing, tessellating, plotting, and writing AutoCAD **DWG** and **DXF** drawings.
 
@@ -14,22 +14,22 @@ A pure-Rust library, CLI, and multi-language SDK for reading, manipulating, audi
 
 ## Architecture
 
-- [`crust-core`](crates/crust-core): Core CAD DOM (`Document`, `Header`, 9 `SymbolTable<T>` tables, `Entity` & `CadObject` arena, `Ocs`/`Mat4` 3D transforms, `Color` ACI/TrueColor/ColorBook, `purge`/`audit`, NURBS/spline/bulge/ear-clipping tessellation, SVG & GeoJSON exporters).
-- [`crust-dxf`](crates/crust-dxf): ASCII and Binary DXF reader/writer (`R12`–`R2018`).
-- [`crust-dwg`](crates/crust-dwg): Binary DWG reader/writer (`R13`–`R2018`) with physical section containers, Reed-Solomon decoding, LZ77 codecs, security/encryption, and section/object serializers.
-- [`crust-plot`](crates/crust-plot): Pure-Rust, WASM-safe CAD plotting engine (`PDF 1.4`, `PNG`, `SVG`, `HP-GL/2`) supporting ISO/ANSI/ARCH/custom paper sizes, orientation & margins, `Fit` and `N:M` scales, Paper Space multi-viewport rectangular/polygonal clipping & frozen-layer overrides, binary/text `.ctb`/`.stb` plot style tables (`acad`, `monochrome`, `grayscale`, `screening`), linetype dash expansion, `HATCH` patterns, `WIPEOUT` masking, and an embedded Simplex stroke font.
-- [`crust`](crates/crust): High-level unified facade with format auto-detection (`detect_format`, `read_bytes`, `read_file`, `write_bytes`, `write_file`, `convert_bytes`, `convert_file`, plus `plot_*` helpers).
-- [`crust-cli`](crates/crust-cli): CLI tool (`crust`) with `inspect`, `convert`, `audit`, `plot`, `export-svg`, `export-geojson`, and `dump-dwg`.
-- [`crust-wasm`](crates/crust-wasm) + [`crust-napi`](crates/crust-napi) + [`@crust-cad/ts`](packages/crust-ts): Unified TypeScript SDK targeting both WebAssembly (browser / Bun / Node, zero `SharedArrayBuffer` requirement) and native N-API v3 (Bun / Node).
-- [`crust-ffi`](crates/crust-ffi): Panic-safe C ABI (`include/crust.h`) and header-only C++17 RAII wrapper (`include/crust.hpp`).
-- [`crust-py`](crates/crust-py): Python PyO3 bindings (`crust-cad`) with type stubs (`.pyi`).
+- [`cadx-core`](crates/cadx-core): Core CAD DOM (`Document`, `Header`, 9 `SymbolTable<T>` tables, `Entity` & `CadObject` arena, `Ocs`/`Mat4` 3D transforms, `Color` ACI/TrueColor/ColorBook, `purge`/`audit`, NURBS/spline/bulge/ear-clipping tessellation, SVG & GeoJSON exporters).
+- [`cadx-dxf`](crates/cadx-dxf): ASCII and Binary DXF reader/writer (`R12`–`R2018`).
+- [`cadx-dwg`](crates/cadx-dwg): Binary DWG reader/writer (`R13`–`R2018`) with physical section containers, Reed-Solomon decoding, LZ77 codecs, security/encryption, and section/object serializers.
+- [`cadx-plot`](crates/cadx-plot): Pure-Rust, WASM-safe CAD plotting engine (`PDF 1.4`, `PNG`, `SVG`, `HP-GL/2`) supporting ISO/ANSI/ARCH/custom paper sizes, orientation & margins, `Fit` and `N:M` scales, Paper Space multi-viewport rectangular/polygonal clipping & frozen-layer overrides, binary/text `.ctb`/`.stb` plot style tables (`acad`, `monochrome`, `grayscale`, `screening`), linetype dash expansion, `HATCH` patterns, `WIPEOUT` masking, and an embedded Simplex stroke font.
+- [`cadx`](crates/cadx): High-level unified facade with format auto-detection (`detect_format`, `read_bytes`, `read_file`, `write_bytes`, `write_file`, `convert_bytes`, `convert_file`, plus `plot_*` helpers).
+- [`cadx-cli`](crates/cadx-cli): CLI tool (`cadx`) with `inspect`, `convert`, `audit`, `plot`, `export-svg`, `export-geojson`, and `dump-dwg`.
+- [`cadx-wasm`](crates/cadx-wasm) + [`cadx-napi`](crates/cadx-napi) + [`cadx` (npm)](packages/cadx-ts): Unified TypeScript SDK targeting both WebAssembly (browser / Bun / Node, zero `SharedArrayBuffer` requirement) and native N-API v3 (Bun / Node).
+- [`cadx-ffi`](crates/cadx-ffi): Panic-safe C ABI (`include/cadx.h`) and header-only C++17 RAII wrapper (`include/cadx.hpp`).
+- [`cadx-py`](crates/cadx-py): Python PyO3 bindings (`cadx`) with type stubs (`.pyi`).
 
 ## Quick Start
 
 ### Rust
 
 ```rust
-use crust::prelude::*;
+use cadx::prelude::*;
 
 fn main() -> Result<()> {
     let mut doc = Document::new(CadVersion::R2018);
@@ -41,19 +41,19 @@ fn main() -> Result<()> {
         ms.add_circle((50.0, 25.0, 0.0), 10.0).layer("WALLS");
     }
 
-    let dwg_bytes = crust::write_bytes(&doc, crust::FileFormat::Dwg(CadVersion::R2018))?;
-    let dxf_bytes = crust::convert_bytes(
+    let dwg_bytes = cadx::write_bytes(&doc, cadx::FileFormat::Dwg(CadVersion::R2018))?;
+    let dxf_bytes = cadx::convert_bytes(
         &dwg_bytes,
-        crust::FileFormat::DxfAscii(CadVersion::R2013),
+        cadx::FileFormat::DxfAscii(CadVersion::R2013),
         &ReadOptions::lenient(),
     )?;
 
-    let parsed = crust::read_bytes(&dxf_bytes, &ReadOptions::strict())?;
-    let pdf_bytes = crust::plot_to_pdf(
+    let parsed = cadx::read_bytes(&dxf_bytes, &ReadOptions::strict())?;
+    let pdf_bytes = cadx::plot_to_pdf(
         &parsed.document,
-        &crust::PlotOptions {
-            paper: crust::PaperSize::A4,
-            orientation: crust::Orientation::Landscape,
+        &cadx::PlotOptions {
+            paper: cadx::PaperSize::A4,
+            orientation: cadx::Orientation::Landscape,
             plot_style_preset: Some("monochrome".into()),
             ..Default::default()
         },
@@ -66,24 +66,24 @@ fn main() -> Result<()> {
 ### CLI
 
 ```sh
-crust inspect drawing.dwg --json
-crust convert drawing.dwg output.dxf --version R2013
-crust convert drawing.dxf encrypted.dwg --version R2018 --password secret
-crust audit drawing.dwg --repair --out repaired.dwg
-crust plot drawing.dwg -o sheet.pdf --paper A3 --orientation landscape --ctb monochrome
-crust plot drawing.dwg -o preview.png --dpi 300 --layout Layout1
-crust plot drawing.dwg -o sheet.svg --scale 1:100
-crust plot drawing.dwg -o plot.plt --format hpgl2 --all-layouts
-crust plot drawing.dwg --list-layouts
-crust export-svg drawing.dwg --light -o drawing.svg
-crust export-geojson drawing.dwg -o drawing.geojson
-crust dump-dwg drawing.dwg --json
+cadx inspect drawing.dwg --json
+cadx convert drawing.dwg output.dxf --version R2013
+cadx convert drawing.dxf encrypted.dwg --version R2018 --password secret
+cadx audit drawing.dwg --repair --out repaired.dwg
+cadx plot drawing.dwg -o sheet.pdf --paper A3 --orientation landscape --ctb monochrome
+cadx plot drawing.dwg -o preview.png --dpi 300 --layout Layout1
+cadx plot drawing.dwg -o sheet.svg --scale 1:100
+cadx plot drawing.dwg -o plot.plt --format hpgl2 --all-layouts
+cadx plot drawing.dwg --list-layouts
+cadx export-svg drawing.dwg --light -o drawing.svg
+cadx export-geojson drawing.dwg -o drawing.geojson
+cadx dump-dwg drawing.dwg --json
 ```
 
 ### TypeScript (Browser WASM & Bun / Node Native N-API)
 
 ```ts
-import { CadDocument, detectFormat } from "@crust-cad/ts";
+import { CadDocument, detectFormat } from "cadx";
 
 // Uses native N-API automatically in Bun/Node, or pass backend: "wasm"
 const doc = CadDocument.create("R2018", "auto");
@@ -100,9 +100,9 @@ const pngBytes = doc.plotPng({ dpi: 150 });
 For browser bundlers (no Node builtins, no `SharedArrayBuffer` required):
 
 ```ts
-import { initCrustWasm, CadDocument } from "@crust-cad/ts/browser";
+import { initCadxWasm, CadDocument } from "cadx/browser";
 
-await initCrustWasm();
+await initCadxWasm();
 const doc = CadDocument.create("R2018");
 doc.addCircle([0, 0, 0], 25);
 const pdfBytes = doc.plotPdf({ paper: "A3" });
@@ -111,23 +111,23 @@ const pdfBytes = doc.plotPdf({ paper: "A3" });
 ### C & C++17
 
 ```cpp
-#include "crates/crust-ffi/include/crust.hpp"
+#include "crates/cadx-ffi/include/cadx.hpp"
 
 int main() {
-    crust::Document doc("R2018");
+    cadx::Document doc("R2018");
     doc.add_layer("BEAMS", 3);
     doc.add_line(0.0, 0.0, 0.0, 100.0, 50.0, 0.0, "BEAMS");
-    auto dwg = doc.to_bytes(crust::Format::Dwg, "R2018");
-    auto round = crust::Document::from_bytes(dwg);
+    auto dwg = doc.to_bytes(cadx::Format::Dwg, "R2018");
+    auto round = cadx::Document::from_bytes(dwg);
     auto pdf = round.plot(R"({"format":"pdf","paper":"A4","plotStyle":"monochrome"})");
 }
 ```
 
-### Python (`crust-cad`)
+### Python (`cadx`)
 
 ```python
 import json
-from crust_cad import CadDocument
+from cadx import CadDocument
 
 doc = CadDocument("R2018")
 doc.add_layer("FRAME", aci=2)

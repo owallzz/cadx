@@ -1,0 +1,17 @@
+[package]
+name = "cadx-py"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT OR Apache-2.0"
+description = "Python PyO3 bindings for reading, manipulating, and writing DWG and DXF files"
+
+[lib]
+name = "_cadx_py"
+crate-type = ["cdylib"]
+
+[dependencies]
+cadx = { path = "../cadx" }
+pyo3 = { version = "0.24", features = ["extension-module", "abi3-py39"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

@@ -9,8 +9,8 @@ node_modules/
 **/pkg/
 **/*.node
 **/*.wasm
-packages/crust-ts/wasm/
-packages/crust-ts/native/
+packages/cadx-ts/wasm/
+packages/cadx-ts/native/
 
 # C / C++ / Native binaries
 **/*.dll

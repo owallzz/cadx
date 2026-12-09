@@ -159,6 +159,108 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
+name = "cadx"
+version = "0.1.0"
+dependencies = [
+ "cadx-core",
+ "cadx-dwg",
+ "cadx-dxf",
+ "cadx-plot",
+ "proptest",
+ "thiserror",
+]
+
+[[package]]
+name = "cadx-cli"
+version = "0.1.0"
+dependencies = [
+ "cadx",
+ "clap",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "cadx-core"
+version = "0.1.0"
+dependencies = [
+ "encoding_rs",
+ "indexmap",
+ "proptest",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
+name = "cadx-dwg"
+version = "0.1.0"
+dependencies = [
+ "cadx-core",
+ "encoding_rs",
+ "indexmap",
+ "md-5",
+ "proptest",
+ "thiserror",
+]
+
+[[package]]
+name = "cadx-dxf"
+version = "0.1.0"
+dependencies = [
+ "cadx-core",
+ "encoding_rs",
+ "indexmap",
+ "proptest",
+ "ryu",
+ "thiserror",
+]
+
+[[package]]
+name = "cadx-ffi"
+version = "0.1.0"
+dependencies = [
+ "cadx",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "cadx-napi"
+version = "0.1.0"
+dependencies = [
+ "cadx",
+ "napi",
+ "napi-build",
+ "napi-derive",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "cadx-plot"
+version = "0.1.0"
+dependencies = [
+ "cadx-core",
+ "flate2",
+ "png",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tiny-skia",
+]
+
+[[package]]
+name = "cadx-wasm"
+version = "0.1.0"
+dependencies = [
+ "cadx",
+ "serde",
+ "serde_json",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "cfg-if"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -258,108 +360,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fd9ae8fcb3ea71b0b26338b4ffb13006bb175de8fd07921089a906ce7e5e6945"
 dependencies = [
  "cfg-if",
-]
-
-[[package]]
-name = "crust"
-version = "0.1.0"
-dependencies = [
- "crust-core",
- "crust-dwg",
- "crust-dxf",
- "crust-plot",
- "proptest",
- "thiserror",
-]
-
-[[package]]
-name = "crust-cli"
-version = "0.1.0"
-dependencies = [
- "clap",
- "crust",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "crust-core"
-version = "0.1.0"
-dependencies = [
- "encoding_rs",
- "indexmap",
- "proptest",
- "serde",
- "serde_json",
- "thiserror",
-]
-
-[[package]]
-name = "crust-dwg"
-version = "0.1.0"
-dependencies = [
- "crust-core",
- "encoding_rs",
- "indexmap",
- "md-5",
- "proptest",
- "thiserror",
-]
-
-[[package]]
-name = "crust-dxf"
-version = "0.1.0"
-dependencies = [
- "crust-core",
- "encoding_rs",
- "indexmap",
- "proptest",
- "ryu",
- "thiserror",
-]
-
-[[package]]
-name = "crust-ffi"
-version = "0.1.0"
-dependencies = [
- "crust",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "crust-napi"
-version = "0.1.0"
-dependencies = [
- "crust",
- "napi",
- "napi-build",
- "napi-derive",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "crust-plot"
-version = "0.1.0"
-dependencies = [
- "crust-core",
- "flate2",
- "png",
- "serde",
- "serde_json",
- "thiserror",
- "tiny-skia",
-]
-
-[[package]]
-name = "crust-wasm"
-version = "0.1.0"
-dependencies = [
- "crust",
- "serde",
- "serde_json",
- "wasm-bindgen",
 ]
 
 [[package]]

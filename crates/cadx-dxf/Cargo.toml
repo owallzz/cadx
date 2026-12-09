@@ -1,0 +1,18 @@
+[package]
+name = "cadx-dxf"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "ASCII and Binary DXF reader and writer for AutoCAD R12 through R2018+"
+
+[dependencies]
+cadx-core.workspace = true
+thiserror.workspace = true
+encoding_rs.workspace = true
+ryu.workspace = true
+indexmap.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
