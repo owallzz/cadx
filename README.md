@@ -20,7 +20,7 @@ A pure-Rust library, CLI, and multi-language SDK for reading, manipulating, audi
 - [`cadx-plot`](crates/cadx-plot): Pure-Rust, WASM-safe CAD plotting engine (`PDF 1.4`, `PNG`, `SVG`, `HP-GL/2`) supporting ISO/ANSI/ARCH/custom paper sizes, orientation & margins, `Fit` and `N:M` scales, Paper Space multi-viewport rectangular/polygonal clipping & frozen-layer overrides, binary/text `.ctb`/`.stb` plot style tables (`acad`, `monochrome`, `grayscale`, `screening`), linetype dash expansion, `HATCH` patterns, `WIPEOUT` masking, and an embedded Simplex stroke font.
 - [`cadx`](crates/cadx): High-level unified facade with format auto-detection (`detect_format`, `read_bytes`, `read_file`, `write_bytes`, `write_file`, `convert_bytes`, `convert_file`, plus `plot_*` helpers).
 - [`cadx-cli`](crates/cadx-cli): CLI tool (`cadx`) with `inspect`, `convert`, `audit`, `plot`, `export-svg`, `export-geojson`, and `dump-dwg`.
-- [`cadx-wasm`](crates/cadx-wasm) + [`cadx-napi`](crates/cadx-napi) + [`cadx` (npm)](packages/cadx-ts): Unified TypeScript SDK targeting both WebAssembly (browser / Bun / Node, zero `SharedArrayBuffer` requirement) and native N-API v3 (Bun / Node).
+- [`cadx-wasm`](crates/cadx-wasm) + [`cadx-napi`](crates/cadx-napi) + [`@owallzz/cadx` (npm)](packages/cadx-ts): Unified TypeScript SDK targeting both WebAssembly (browser / Bun / Node, zero `SharedArrayBuffer` requirement) and native N-API v3 (Bun / Node).
 - [`cadx-ffi`](crates/cadx-ffi): Panic-safe C ABI (`include/cadx.h`) and header-only C++17 RAII wrapper (`include/cadx.hpp`).
 - [`cadx-py`](crates/cadx-py): Python PyO3 bindings (`cadx`) with type stubs (`.pyi`).
 
@@ -83,7 +83,7 @@ cadx dump-dwg drawing.dwg --json
 ### TypeScript (Browser WASM & Bun / Node Native N-API)
 
 ```ts
-import { CadDocument, detectFormat } from "cadx";
+import { CadDocument, detectFormat } from "@owallzz/cadx";
 
 // Uses native N-API automatically in Bun/Node, or pass backend: "wasm"
 const doc = CadDocument.create("R2018", "auto");
@@ -100,7 +100,7 @@ const pngBytes = doc.plotPng({ dpi: 150 });
 For browser bundlers (no Node builtins, no `SharedArrayBuffer` required):
 
 ```ts
-import { initCadxWasm, CadDocument } from "cadx/browser";
+import { initCadxWasm, CadDocument } from "@owallzz/cadx/browser";
 
 await initCadxWasm();
 const doc = CadDocument.create("R2018");

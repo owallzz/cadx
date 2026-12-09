@@ -98,11 +98,16 @@ Note: On the **first-ever publication** of the 6 `cadx*` crates, crates.io allow
 
 If any job fails:
 - Inspect logs via `gh run view <run-id> -R owallzz/cadx --log-failed`.
-- Fix the issue on `main` (if needed, move/re-tag or cut the next patch/rc version). All publish steps check existing versions and skip already-uploaded artifacts idempotently.
+- Fix the issue on `main`. All publish steps check existing versions and skip already-uploaded artifacts idempotently.
+- If some registries already published this version, **do not move the tag** (published crates/wheels are immutable and must keep matching the tagged source). Wait for the original run to finish, then re-run from `main` with the same tag via manual dispatch; already-published registries are skipped:
+  ```sh
+  gh workflow run release.yml -R owallzz/cadx --ref main -f tag=vX.Y.Z-rc.N
+  ```
+- If the fix changes library code (not just packaging/CI metadata), cut the next rc/patch version instead.
 
 ### 7. Verify Live Registry Publication
 1. **crates.io**: check `cadx-core`, `cadx-dxf`, `cadx-dwg`, `cadx-plot`, `cadx`, `cadx-cli` via `https://crates.io/api/v1/crates/<name>`.
-2. **npm**: `npm view cadx versions --json` and `npm view cadx dist-tags --json`.
+2. **npm**: `npm view @owallzz/cadx versions --json` and `npm view @owallzz/cadx dist-tags --json` (the npm package is scoped to the `owallzz` org; the unscoped name `cadx` was rejected by npm).
 3. **PyPI**: `https://pypi.org/pypi/cadx/json` (verify wheel uploads for Linux, macOS, and Windows).
 4. **GitHub Release**: `gh release view v0.1.0-rc.1 -R owallzz/cadx` (confirm `isPrerelease` matches channel and `cadx-*` CLI + `cadx-ffi-*` archives + `SHA256SUMS.txt` are attached).
 

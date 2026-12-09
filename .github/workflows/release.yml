@@ -407,7 +407,7 @@ jobs:
           path: packages/cadx-ts/native
           merge-multiple: true
 
-      - name: Assemble, build, test, and publish cadx on npm
+      - name: Assemble, build, test, and publish @owallzz/cadx on npm
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
@@ -443,8 +443,8 @@ jobs:
 
           rm -rf node_modules bun.lock package-lock.json
 
-          if npm view "cadx@$VER" version >/dev/null 2>&1; then
-            echo "cadx@$VER already exists on npm; skipping publish."
+          if npm view "@owallzz/cadx@$VER" version >/dev/null 2>&1; then
+            echo "@owallzz/cadx@$VER already exists on npm; skipping publish."
           else
             npm publish --access public --tag "$TAG"
           fi
