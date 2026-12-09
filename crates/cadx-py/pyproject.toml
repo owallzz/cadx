@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "cadx"
-version = "0.1.0"
+version = "0.1.0rc1"
 description = "Ergonomic Python bindings for reading, manipulating, and writing DWG and DXF files"
 readme = "README.md"
 requires-python = ">=3.9"

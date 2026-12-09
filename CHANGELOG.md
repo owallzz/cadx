@@ -4,6 +4,8 @@ All notable changes to **cadx** will be documented in this file.
 
 ## [Unreleased]
 
+## [0.1.0-rc.1] - 2026-12-08
+
 ### Added
 - **Core DOM & Geometry (`cadx-core`)**: Complete AutoCAD `Document` model, 9 `SymbolTable<T>` tables, `Entity` & `CadObject` arena, `Ocs`/`Mat4` 3D transforms, ACI/TrueColor/ColorBook colors, `purge`/`audit`, NURBS/bulge/ear-clipping tessellation, SVG and GeoJSON exporters.
 - **DXF & DWG Codecs (`cadx-dxf`, `cadx-dwg`)**: Full read/write support across ASCII DXF & Binary DXF (`R12`–`R2018`) and binary DWG (`R13`–`R2018`) including R18/R21 LZ77 compression, Reed-Solomon recovery, RC4 + MD5 encryption, `XDATA`, `XRECORD`, `SummaryInfo`, `PreviewImage`, and `ACDSDATA`.

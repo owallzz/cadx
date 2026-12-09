@@ -1,6 +1,6 @@
 {
   "name": "cadx",
-  "version": "0.1.0",
+  "version": "0.1.0-rc.1",
   "description": "TypeScript SDK for reading, manipulating, plotting, and writing DWG and DXF files via native N-API (Bun/Node) or WebAssembly (Browser/Bun/Node)",
   "license": "MIT OR Apache-2.0",
   "repository": {

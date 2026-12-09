@@ -160,7 +160,7 @@ checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
 name = "cadx"
-version = "0.1.0"
+version = "0.1.0-rc.1"
 dependencies = [
  "cadx-core",
  "cadx-dwg",
@@ -172,7 +172,7 @@ dependencies = [
 
 [[package]]
 name = "cadx-cli"
-version = "0.1.0"
+version = "0.1.0-rc.1"
 dependencies = [
  "cadx",
  "clap",
@@ -182,7 +182,7 @@ dependencies = [
 
 [[package]]
 name = "cadx-core"
-version = "0.1.0"
+version = "0.1.0-rc.1"
 dependencies = [
  "encoding_rs",
  "indexmap",
@@ -194,7 +194,7 @@ dependencies = [
 
 [[package]]
 name = "cadx-dwg"
-version = "0.1.0"
+version = "0.1.0-rc.1"
 dependencies = [
  "cadx-core",
  "encoding_rs",
@@ -206,7 +206,7 @@ dependencies = [
 
 [[package]]
 name = "cadx-dxf"
-version = "0.1.0"
+version = "0.1.0-rc.1"
 dependencies = [
  "cadx-core",
  "encoding_rs",
@@ -218,7 +218,7 @@ dependencies = [
 
 [[package]]
 name = "cadx-ffi"
-version = "0.1.0"
+version = "0.1.0-rc.1"
 dependencies = [
  "cadx",
  "serde",
@@ -227,7 +227,7 @@ dependencies = [
 
 [[package]]
 name = "cadx-napi"
-version = "0.1.0"
+version = "0.1.0-rc.1"
 dependencies = [
  "cadx",
  "napi",
@@ -239,7 +239,7 @@ dependencies = [
 
 [[package]]
 name = "cadx-plot"
-version = "0.1.0"
+version = "0.1.0-rc.1"
 dependencies = [
  "cadx-core",
  "flate2",
@@ -252,7 +252,7 @@ dependencies = [
 
 [[package]]
 name = "cadx-wasm"
-version = "0.1.0"
+version = "0.1.0-rc.1"
 dependencies = [
  "cadx",
  "serde",

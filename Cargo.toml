@@ -16,7 +16,7 @@ exclude = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.0-rc.1"
 edition = "2024"
 rust-version = "1.85"
 license = "MIT OR Apache-2.0"
@@ -26,11 +26,11 @@ keywords = ["cad", "dwg", "dxf", "plotting", "geometry"]
 categories = ["graphics", "parsing", "rendering"]
 
 [workspace.dependencies]
-cadx-core = { path = "crates/cadx-core", version = "0.1.0" }
-cadx-dxf = { path = "crates/cadx-dxf", version = "0.1.0" }
-cadx-dwg = { path = "crates/cadx-dwg", version = "0.1.0" }
-cadx-plot = { path = "crates/cadx-plot", version = "0.1.0" }
-cadx = { path = "crates/cadx", version = "0.1.0" }
+cadx-core = { path = "crates/cadx-core", version = "0.1.0-rc.1" }
+cadx-dxf = { path = "crates/cadx-dxf", version = "0.1.0-rc.1" }
+cadx-dwg = { path = "crates/cadx-dwg", version = "0.1.0-rc.1" }
+cadx-plot = { path = "crates/cadx-plot", version = "0.1.0-rc.1" }
+cadx = { path = "crates/cadx", version = "0.1.0-rc.1" }
 
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }
