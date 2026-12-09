@@ -7,9 +7,9 @@
 
 use crust::entities::LwVertex;
 use crust::{
-    read_bytes, read_file as crust_read_file, tessellate_document,
+    list_layouts, plot_document, read_bytes, read_file as crust_read_file, tessellate_document,
     to_geojson as crust_to_geojson, to_svg as crust_to_svg, write_bytes, write_file, CadVersion,
-    Color, Document, FileFormat, Mat4, ReadOptions, SvgOptions, TessellationOptions,
+    Color, Document, FileFormat, Mat4, PlotOptions, ReadOptions, SvgOptions, TessellationOptions,
 };
 use serde::Serialize;
 use std::cell::RefCell;
@@ -828,4 +828,98 @@ pub unsafe extern "C" fn crust_doc_tessellate_json(
             ptr::null_mut()
         }
     }
+}
+
+/// Lists available Model Space and Paper Space layouts as a JSON array.
+/// Free via [`crust_string_free`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn crust_doc_list_layouts_json(
+    doc: *const CrustDocument,
+) -> *mut c_char {
+    clear_last_error();
+    match catch_unwind(|| {
+        if doc.is_null() {
+            set_last_error("null doc pointer");
+            return ptr::null_mut();
+        }
+        let d = unsafe { &(*doc).doc };
+        let layouts = list_layouts(d);
+        match serde_json::to_string(&layouts) {
+            Ok(json) => alloc_c_string(&json),
+            Err(e) => {
+                set_last_error(&e.to_string());
+                ptr::null_mut()
+            }
+        }
+    }) {
+        Ok(p) => p,
+        Err(_) => {
+            set_last_error("panic in crust_doc_list_layouts_json");
+            ptr::null_mut()
+        }
+    }
+}
+
+/// Plots `doc` according to optional JSON options (`NULL` = A4 Model Space PDF)
+/// and optional `.ctb`/`.stb` bytes (`ctb_data = NULL` / `ctb_len = 0` to omit).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn crust_doc_plot_with_ctb(
+    doc: *const CrustDocument,
+    options_json: *const c_char,
+    ctb_data: *const u8,
+    ctb_len: usize,
+) -> CrustBytes {
+    clear_last_error();
+    match catch_unwind(|| {
+        if doc.is_null() {
+            set_last_error("null doc pointer");
+            return CrustBytes::empty();
+        }
+        let d = unsafe { &(*doc).doc };
+        let opts_str = if options_json.is_null() {
+            None
+        } else {
+            match cstr_to_str(options_json, "options_json") {
+                Ok(s) => Some(s),
+                Err(e) => {
+                    set_last_error(&e);
+                    return CrustBytes::empty();
+                }
+            }
+        };
+        let ctb_slice = if !ctb_data.is_null() && ctb_len > 0 {
+            Some(unsafe { std::slice::from_raw_parts(ctb_data, ctb_len) })
+        } else {
+            None
+        };
+        let opts = match PlotOptions::from_json_with_ctb(opts_str, ctb_slice) {
+            Ok(o) => o,
+            Err(e) => {
+                set_last_error(&e.to_string());
+                return CrustBytes::empty();
+            }
+        };
+        match plot_document(d, &opts) {
+            Ok(bytes) => CrustBytes::from_vec(bytes),
+            Err(e) => {
+                set_last_error(&e.to_string());
+                CrustBytes::empty()
+            }
+        }
+    }) {
+        Ok(b) => b,
+        Err(_) => {
+            set_last_error("panic in crust_doc_plot_with_ctb");
+            CrustBytes::empty()
+        }
+    }
+}
+
+/// Plots `doc` according to optional JSON options (`NULL` = A4 Model Space PDF).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn crust_doc_plot(
+    doc: *const CrustDocument,
+    options_json: *const c_char,
+) -> CrustBytes {
+    unsafe { crust_doc_plot_with_ctb(doc, options_json, ptr::null(), 0) }
 }

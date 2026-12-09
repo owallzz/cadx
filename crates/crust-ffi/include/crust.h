@@ -193,6 +193,26 @@ char *crust_doc_to_geojson(const struct CrustDocument *doc);
 char *crust_doc_tessellate_json(const struct CrustDocument *doc,
                                 uintptr_t curve_segments);
 
+/**
+ * Lists available Model Space and Paper Space layouts as a JSON array.
+ * Free via [`crust_string_free`].
+ */
+char *crust_doc_list_layouts_json(const struct CrustDocument *doc);
+
+/**
+ * Plots `doc` according to optional JSON options (`NULL` = A4 Model Space PDF)
+ * and optional `.ctb`/`.stb` bytes (`ctb_data = NULL` / `ctb_len = 0` to omit).
+ */
+struct CrustBytes crust_doc_plot_with_ctb(const struct CrustDocument *doc,
+                                          const char *options_json,
+                                          const uint8_t *ctb_data,
+                                          uintptr_t ctb_len);
+
+/**
+ * Plots `doc` according to optional JSON options (`NULL` = A4 Model Space PDF).
+ */
+struct CrustBytes crust_doc_plot(const struct CrustDocument *doc, const char *options_json);
+
 #ifdef __cplusplus
 }  // extern "C"
 #endif  // __cplusplus

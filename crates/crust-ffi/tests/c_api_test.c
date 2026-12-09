@@ -46,6 +46,27 @@ int main(void) {
     assert(audit != NULL && strstr(audit, "\"errors_found\":0") != NULL);
     crust_string_free(audit);
 
+    char* layouts = crust_doc_list_layouts_json(rt);
+    assert(layouts != NULL && strstr(layouts, "\"Model\"") != NULL);
+    crust_string_free(layouts);
+
+    CrustBytes pdf = crust_doc_plot(rt, "{\"format\":\"pdf\",\"paper\":\"A4\"}");
+    assert(pdf.data != NULL && pdf.len > 128);
+    assert(memcmp(pdf.data, "%PDF-1.4", 8) == 0);
+    crust_bytes_free(pdf);
+
+    CrustBytes png = crust_doc_plot(rt, "{\"format\":\"png\",\"dpi\":120}");
+    assert(png.data != NULL && png.len > 64);
+    assert((unsigned char)png.data[0] == 0x89 && memcmp(png.data + 1, "PNG", 3) == 0);
+    crust_bytes_free(png);
+
+    const char* custom_ctb =
+        "description=\"C FFI CTB\"\nplot_style{\n 0{\n name=\"Color_1\"\n color=16711680\n }\n}\n";
+    CrustBytes svg_plot = crust_doc_plot_with_ctb(
+        rt, "{\"format\":\"svg\"}", (const uint8_t*)custom_ctb, strlen(custom_ctb));
+    assert(svg_plot.data != NULL && svg_plot.len > 64);
+    crust_bytes_free(svg_plot);
+
     crust_bytes_free(dwg);
     crust_doc_free(rt);
     crust_doc_free(doc);

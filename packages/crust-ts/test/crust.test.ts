@@ -67,6 +67,27 @@ for (const backend of ["native", "wasm"] as const satisfies readonly BackendKind
       const purge = parsed.purge();
       expect(purge.layers_removed).toBe(0);
 
+      const layouts = parsed.listLayouts();
+      expect(layouts.some((l) => l.name === "Model")).toBe(true);
+
+      const pdf = parsed.plotPdf({ paper: "A4", orientation: "landscape" });
+      expect(new TextDecoder().decode(pdf.slice(0, 8))).toBe("%PDF-1.4");
+
+      const png = parsed.plotPng({ dpi: 120, background: "#FFFFFF" });
+      expect(png[0]).toBe(0x89);
+      expect(png[1]).toBe(0x50);
+      expect(png[2]).toBe(0x4e);
+      expect(png[3]).toBe(0x47);
+
+      const customCtb = new TextEncoder().encode(
+        'description="TS Custom CTB"\nplot_style{\n  0{\n    name="Color_1"\n    color=0\n  }\n}\n',
+      );
+      const plottedSvg = parsed.plotSvg({ paper: "A4" }, customCtb);
+      expect(plottedSvg).toContain("<svg");
+
+      const hpgl = parsed.plotHpgl2({ paper: "A3" });
+      expect(hpgl.startsWith("IN;")).toBe(true);
+
       parsed.dispose();
       doc.dispose();
     });

@@ -41,6 +41,15 @@ pub use crust_dxf::{
 pub use crust_dwg as dwg;
 pub use crust_dxf as dxf;
 
+#[cfg(feature = "plot")]
+pub use crust_plot as plot;
+#[cfg(feature = "plot")]
+pub use crust_plot::{
+    list_layouts, plot_document, plot_pages_to_png, plot_pages_to_svg, plot_to_hpgl2, plot_to_pdf,
+    plot_to_png, plot_to_svg, LayoutInfo, Margins, Orientation, PaperSize, PlotArea, PlotError,
+    PlotOptions, PlotOutputFormat, PlotResult, PlotScale, PlotStyleTable, PlotTarget,
+};
+
 use std::fmt;
 use std::fs;
 use std::path::Path;

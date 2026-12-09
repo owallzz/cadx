@@ -34,6 +34,20 @@ int main() {
     const std::string tess = round.tessellate_json(64);
     assert(tess.find("paths") != std::string::npos);
 
+    const std::string layouts = round.list_layouts_json();
+    assert(layouts.find("Model") != std::string::npos);
+
+    const auto pdf = round.plot(R"({"format":"pdf","paper":"A3","orientation":"landscape"})");
+    assert(pdf.size() > 128 && std::string(pdf.begin(), pdf.begin() + 8) == "%PDF-1.4");
+
+    const auto hpgl = round.plot(R"({"format":"hpgl2"})");
+    assert(hpgl.size() > 16 && hpgl[0] == 'I' && hpgl[1] == 'N');
+
+    const std::string ctb = "description=\"C++ CTB\"\nplot_style{\n 0{\n name=\"Color_1\"\n }\n}\n";
+    const std::vector<std::uint8_t> ctb_bytes(ctb.begin(), ctb.end());
+    const auto png = round.plot_with_ctb(R"({"format":"png","dpi":120})", ctb_bytes);
+    assert(png.size() > 64 && png[0] == 0x89 && png[1] == 'P' && png[2] == 'N' && png[3] == 'G');
+
     // Move semantics check
     crust::Document moved = std::move(round);
     assert(moved.entity_count() == 4);

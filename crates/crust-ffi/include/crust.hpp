@@ -177,6 +177,28 @@ public:
                                          "crust_doc_tessellate_json failed");
     }
 
+    std::string list_layouts_json() const {
+        return detail::take_owned_string(::crust_doc_list_layouts_json(ptr_.get()),
+                                         "crust_doc_list_layouts_json failed");
+    }
+
+    std::vector<std::uint8_t> plot(const std::string& options_json = "{}") const {
+        return detail::take_owned_bytes(
+            ::crust_doc_plot(ptr_.get(), options_json.empty() ? nullptr : options_json.c_str()),
+            "crust_doc_plot failed");
+    }
+
+    std::vector<std::uint8_t> plot_with_ctb(const std::string& options_json,
+                                            const std::vector<std::uint8_t>& ctb_bytes) const {
+        return detail::take_owned_bytes(
+            ::crust_doc_plot_with_ctb(
+                ptr_.get(),
+                options_json.empty() ? nullptr : options_json.c_str(),
+                ctb_bytes.empty() ? nullptr : ctb_bytes.data(),
+                ctb_bytes.size()),
+            "crust_doc_plot_with_ctb failed");
+    }
+
     std::string to_svg(bool light_bg = false, double width = 1024.0,
                        double height = 768.0) const {
         return detail::take_owned_string(

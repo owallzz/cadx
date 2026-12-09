@@ -7,10 +7,15 @@ license.workspace = true
 repository.workspace = true
 description = "Unified ergonomic Rust library for reading, manipulating, and writing DWG and DXF files"
 
+[features]
+default = ["plot"]
+plot = ["dep:crust-plot"]
+
 [dependencies]
 crust-core.workspace = true
 crust-dxf.workspace = true
 crust-dwg.workspace = true
+crust-plot = { workspace = true, optional = true }
 thiserror.workspace = true
 
 [dev-dependencies]

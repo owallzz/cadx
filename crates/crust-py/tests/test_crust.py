@@ -35,3 +35,14 @@ def test_dwg_dxf_roundtrip_and_export(tmp_path: Path) -> None:
     rt.save_file(str(out_path), format="dxf", version="R2013")
     reloaded = CadDocument.from_file(str(out_path))
     assert reloaded.entity_count == 6
+
+    layouts = json.loads(reloaded.list_layouts_json())
+    assert any(l["name"] == "Model" for l in layouts)
+    pdf = reloaded.plot(json.dumps({"format": "pdf", "paper": "A4"}))
+    assert pdf.startswith(b"%PDF-1.4")
+    png = reloaded.plot(json.dumps({"format": "png", "dpi": 120}))
+    assert png.startswith(b"\x89PNG")
+    svg_plot = reloaded.plot(json.dumps({"format": "svg", "plotStyle": "monochrome"}))
+    assert b"<svg" in svg_plot
+    hpgl = reloaded.plot(json.dumps({"format": "hpgl2"}))
+    assert hpgl.startswith(b"IN;")

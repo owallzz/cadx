@@ -63,6 +63,41 @@ export interface SvgExportOptions {
   height?: number;
 }
 
+export type PlotOutputFormat = "pdf" | "png" | "svg" | "hpgl2";
+export type PlotOrientation = "auto" | "portrait" | "landscape";
+
+export interface PlotOptions {
+  format?: PlotOutputFormat;
+  paper?: string;
+  orientation?: PlotOrientation;
+  margins?: number | [number, number, number, number];
+  layout?: string;
+  allLayouts?: boolean;
+  scale?: string;
+  area?: "extents" | "limits" | "layout";
+  window?: [number, number, number, number];
+  centerPlot?: boolean;
+  dpi?: number;
+  background?: string | [number, number, number] | [number, number, number, number];
+  plotStyle?: string;
+  lineweightScale?: number;
+  plotLineweights?: boolean;
+  plotTransparency?: boolean;
+  plotUpsideDown?: boolean;
+  defaultLineweightMm?: number;
+  curveSegments?: number;
+  showViewportBorders?: boolean;
+}
+
+export interface LayoutInfo {
+  name: string;
+  block_handle: number;
+  is_model_space: boolean;
+  tab_order: number;
+  paper_width_mm: number;
+  paper_height_mm: number;
+}
+
 interface RawDocHandle {
   readonly version: string;
   readonly entityCount: number;
@@ -102,6 +137,8 @@ interface RawDocHandle {
   tessellateJson(curveSegments?: number | null): string;
   toSvg(lightBg?: boolean | null, width?: number | null, height?: number | null): string;
   toGeoJson(): string;
+  listLayoutsJson(): string;
+  plot(optionsJson?: string | null, ctbBytes?: Uint8Array | Buffer | null): Uint8Array;
   toDwg(version?: string | null): Uint8Array;
   toDwgEncrypted(password: string, version?: string | null): Uint8Array;
   toDxfAscii(version?: string | null): string;
@@ -402,6 +439,38 @@ export class CadDocument {
 
   toGeoJson(): string {
     return this.raw.toGeoJson();
+  }
+
+  listLayouts(): LayoutInfo[] {
+    return JSON.parse(this.raw.listLayoutsJson()) as LayoutInfo[];
+  }
+
+  plot(options?: PlotOptions, ctbBytes?: Uint8Array): Uint8Array {
+    const optsJson = options ? JSON.stringify(options) : null;
+    const rawCtb = ctbBytes
+      ? this.activeBackend === "native"
+        ? Buffer.from(ctbBytes)
+        : ctbBytes
+      : null;
+    return new Uint8Array(this.raw.plot(optsJson, rawCtb));
+  }
+
+  plotPdf(options?: Omit<PlotOptions, "format">, ctbBytes?: Uint8Array): Uint8Array {
+    return this.plot({ ...options, format: "pdf" }, ctbBytes);
+  }
+
+  plotPng(options?: Omit<PlotOptions, "format">, ctbBytes?: Uint8Array): Uint8Array {
+    return this.plot({ ...options, format: "png" }, ctbBytes);
+  }
+
+  plotSvg(options?: Omit<PlotOptions, "format">, ctbBytes?: Uint8Array): string {
+    const bytes = this.plot({ ...options, format: "svg" }, ctbBytes);
+    return new TextDecoder().decode(bytes);
+  }
+
+  plotHpgl2(options?: Omit<PlotOptions, "format">, ctbBytes?: Uint8Array): string {
+    const bytes = this.plot({ ...options, format: "hpgl2" }, ctbBytes);
+    return new TextDecoder().decode(bytes);
   }
 
   toDwg(version?: CadVersionCode): Uint8Array {

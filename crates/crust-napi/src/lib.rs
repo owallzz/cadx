@@ -2,11 +2,11 @@
 
 use crust::entities::LwVertex;
 use crust::{
-    detect_format as crust_detect_format, read_bytes, read_file as crust_read_file,
-    tessellate_document, to_geojson as crust_to_geojson, to_svg as crust_to_svg,
-    write_dwg_encrypted, write_dwg_version, write_dxf_ascii_bytes, write_dxf_binary, write_file,
-    CadVersion, Color, Document, FileFormat, Handle, Mat4, ReadOptions, SvgOptions,
-    TessellationOptions,
+    detect_format as crust_detect_format, list_layouts, plot_document, read_bytes,
+    read_file as crust_read_file, tessellate_document, to_geojson as crust_to_geojson,
+    to_svg as crust_to_svg, write_dwg_encrypted, write_dwg_version, write_dxf_ascii_bytes,
+    write_dxf_binary, write_file, CadVersion, Color, Document, FileFormat, Handle, Mat4,
+    PlotOptions, ReadOptions, SvgOptions, TessellationOptions,
 };
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
@@ -367,5 +367,24 @@ impl NativeCadDocument {
     #[napi(js_name = "toGeoJson")]
     pub fn to_geojson(&self) -> String {
         crust_to_geojson(&self.doc, &TessellationOptions::default())
+    }
+
+    #[napi(js_name = "listLayoutsJson")]
+    pub fn list_layouts_json(&self) -> Result<String> {
+        let layouts = list_layouts(&self.doc);
+        serde_json::to_string(&layouts).map_err(napi_err)
+    }
+
+    #[napi(js_name = "plot")]
+    pub fn plot(
+        &self,
+        options_json: Option<String>,
+        ctb_bytes: Option<Buffer>,
+    ) -> Result<Buffer> {
+        let ctb_slice = ctb_bytes.as_ref().map(|b| b.as_ref());
+        let opts = PlotOptions::from_json_with_ctb(options_json.as_deref(), ctb_slice)
+            .map_err(napi_err)?;
+        let bytes = plot_document(&self.doc, &opts).map_err(napi_err)?;
+        Ok(Buffer::from(bytes))
     }
 }

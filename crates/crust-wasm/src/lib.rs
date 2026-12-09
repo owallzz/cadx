@@ -3,10 +3,10 @@
 
 use crust::entities::LwVertex;
 use crust::{
-    detect_format as crust_detect_format, read_bytes, tessellate_document,
-    to_geojson as crust_to_geojson, to_svg as crust_to_svg, write_dwg_encrypted, write_dwg_version,
-    write_dxf_ascii_bytes, write_dxf_binary, CadVersion, Color, Document, Handle, Mat4, ReadOptions,
-    SvgOptions, TessellationOptions,
+    detect_format as crust_detect_format, list_layouts, plot_document, read_bytes,
+    tessellate_document, to_geojson as crust_to_geojson, to_svg as crust_to_svg,
+    write_dwg_encrypted, write_dwg_version, write_dxf_ascii_bytes, write_dxf_binary, CadVersion,
+    Color, Document, Handle, Mat4, PlotOptions, ReadOptions, SvgOptions, TessellationOptions,
 };
 use serde::Serialize;
 use wasm_bindgen::prelude::*;
@@ -352,5 +352,26 @@ impl WasmCadDocument {
     #[wasm_bindgen(js_name = toGeoJson)]
     pub fn to_geojson(&self) -> String {
         crust_to_geojson(&self.doc, &TessellationOptions::default())
+    }
+
+    /// Lists Model Space and Paper Space layouts as a JSON array.
+    #[wasm_bindgen(js_name = listLayoutsJson)]
+    pub fn list_layouts_json(&self) -> Result<String, JsValue> {
+        let layouts = list_layouts(&self.doc);
+        serde_json::to_string(&layouts).map_err(js_err)
+    }
+
+    /// Plots the drawing to PDF, PNG, SVG, or HP-GL/2 bytes according to `options_json`
+    /// and optional binary/text `.ctb`/`.stb` plot style bytes.
+    #[wasm_bindgen(js_name = plot)]
+    pub fn plot(
+        &self,
+        options_json: Option<String>,
+        ctb_bytes: Option<Vec<u8>>,
+    ) -> Result<Vec<u8>, JsValue> {
+        let opts =
+            PlotOptions::from_json_with_ctb(options_json.as_deref(), ctb_bytes.as_deref())
+                .map_err(js_err)?;
+        plot_document(&self.doc, &opts).map_err(js_err)
     }
 }
