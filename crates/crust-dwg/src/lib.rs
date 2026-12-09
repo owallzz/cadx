@@ -45,7 +45,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 fn is_table_control_type(ot: u16) -> bool {
     matches!(
         ot,
-        0x30 | 0x32 | 0x34 | 0x38 | 0x3C | 0x40 | 0x42 | 0x44 | 0x46
+        0x30 | 0x32 | 0x34 | 0x38 | 0x3C | 0x3E | 0x40 | 0x42 | 0x44 | 0x46
     )
 }
 
@@ -53,7 +53,7 @@ fn is_table_control_type(ot: u16) -> bool {
 fn is_table_record_type(ot: u16) -> bool {
     matches!(
         ot,
-        0x31 | 0x33 | 0x35 | 0x39 | 0x3D | 0x41 | 0x43 | 0x45 | 0x47
+        0x31 | 0x33 | 0x35 | 0x39 | 0x3D | 0x3F | 0x41 | 0x43 | 0x45 | 0x47
     )
 }
 
@@ -239,9 +239,19 @@ pub fn read_dwg(bytes: &[u8], opts: &ReadOptions) -> Result<ReadResult> {
                     if opts.mode == ReadMode::Strict {
                         return Err(e);
                     }
+                    let dxf_name = doc
+                        .classes
+                        .get_by_number(frame.obj_type)
+                        .map(|c| c.dxf_name.as_str())
+                        .unwrap_or("");
                     diagnostics.push(Diagnostic::warning(
                         "DWG_ENT_DECODE",
-                        format!("entity {} decode warning: {e}", h.to_hex()),
+                        format!(
+                            "entity {} (type=0x{:X}, class='{}') decode warning: {e}",
+                            h.to_hex(),
+                            frame.obj_type,
+                            dxf_name
+                        ),
                     ));
                 }
             }
@@ -335,7 +345,12 @@ pub fn read_dwg(bytes: &[u8], opts: &ReadOptions) -> Result<ReadResult> {
         if blk.block_begin_handle.is_null() {
             if let Some((bh, name)) = block_begins.get(&blk.handle) {
                 blk.block_begin_handle = *bh;
-                if blk.name.is_empty() {
+                if !name.is_empty()
+                    && (blk.name.is_empty()
+                        || (blk.name.starts_with('*')
+                            && !blk.name.eq_ignore_ascii_case("*Model_Space")
+                            && !blk.name.eq_ignore_ascii_case("*Paper_Space")))
+                {
                     blk.name = name.clone();
                 }
             }
@@ -689,20 +704,46 @@ fn write_dwg_internal(
     let mut handle_offsets: BTreeMap<Handle, u64> = BTreeMap::new();
 
     // Emit 9 Symbol Table Control headers
-    emit_simple_control(0x30, &wdoc.blocks, version, cp, &app_lookup, &mut objects_buf, &mut handle_offsets);
+    let ms_ctrl_h = wdoc.blocks.get_by_name("*Model_Space").map(|b| b.handle);
+    let ps_ctrl_h = wdoc.blocks.get_by_name("*Paper_Space").map(|b| b.handle);
+    {
+        let blk_handles = wdoc.blocks.handles();
+        let (wm, hw) = write_table_control(
+            wdoc.blocks.handle,
+            wdoc.blocks.owner_handle,
+            &blk_handles,
+            ms_ctrl_h.zip(ps_ctrl_h),
+            version,
+            cp,
+        );
+        let rec = build_object_record(
+            version,
+            cp,
+            0x30,
+            wdoc.blocks.handle,
+            &wdoc.blocks.xdata,
+            None,
+            false,
+            &app_lookup,
+            &wm,
+            None,
+            &hw,
+        );
+        handle_offsets.insert(wdoc.blocks.handle, objects_buf.len() as u64);
+        objects_buf.extend_from_slice(&rec);
+    }
     emit_simple_control(0x32, &wdoc.layers, version, cp, &app_lookup, &mut objects_buf, &mut handle_offsets);
     emit_simple_control(0x34, &wdoc.text_styles, version, cp, &app_lookup, &mut objects_buf, &mut handle_offsets);
 
     let byblock_h = wdoc.linetypes.get_by_name("BYBLOCK").map(|l| l.handle);
     let bylayer_h = wdoc.linetypes.get_by_name("BYLAYER").map(|l| l.handle);
-    let bb_bl = byblock_h.zip(bylayer_h);
+    let bb_bl = bylayer_h.zip(byblock_h);
     {
         let rec_handles = wdoc.linetypes.handles();
         let (wm, hw) = write_table_control(
             wdoc.linetypes.handle,
             wdoc.linetypes.owner_handle,
             &rec_handles,
-            true,
             bb_bl,
             version,
             cp,
@@ -725,10 +766,10 @@ fn write_dwg_internal(
     }
 
     emit_simple_control(0x3C, &wdoc.views, version, cp, &app_lookup, &mut objects_buf, &mut handle_offsets);
-    emit_simple_control(0x40, &wdoc.ucs_table, version, cp, &app_lookup, &mut objects_buf, &mut handle_offsets);
+    emit_simple_control(0x3E, &wdoc.ucs_table, version, cp, &app_lookup, &mut objects_buf, &mut handle_offsets);
+    emit_simple_control(0x40, &wdoc.vports, version, cp, &app_lookup, &mut objects_buf, &mut handle_offsets);
     emit_simple_control(0x42, &wdoc.app_ids, version, cp, &app_lookup, &mut objects_buf, &mut handle_offsets);
-    emit_simple_control(0x44, &wdoc.vports, version, cp, &app_lookup, &mut objects_buf, &mut handle_offsets);
-    emit_simple_control(0x46, &wdoc.dim_styles, version, cp, &app_lookup, &mut objects_buf, &mut handle_offsets);
+    emit_simple_control(0x44, &wdoc.dim_styles, version, cp, &app_lookup, &mut objects_buf, &mut handle_offsets);
 
     // Emit Symbol Table Records (+ BLOCK `0x04` and ENDBLK `0x05` entities for each BlockRecord)
     let empty_eed = ExtendedData::default();
@@ -968,7 +1009,6 @@ fn emit_simple_control<T: crust_core::tables::TableRecord>(
         table.handle,
         table.owner_handle,
         &handles,
-        false,
         None,
         version,
         cp,

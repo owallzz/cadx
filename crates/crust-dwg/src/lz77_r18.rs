@@ -5,7 +5,23 @@ use crust_core::error::{CadError, Result};
 /// Decompresses an R18 (`R2004`, `R2010`, `R2013`, `R2018`) LZ77-compressed stream
 /// into an exact buffer of `expected_size` bytes.
 pub fn decompress(src: &[u8], expected_size: usize) -> Result<Vec<u8>> {
-    let mut dst = Vec::with_capacity(expected_size.min(64 * 1024 * 1024));
+    decompress_range(src, expected_size, expected_size)
+}
+
+/// Decompresses an R18 LZ77 stream whose uncompressed output length is expected to
+/// fall within `min_expected..=max_expected` (handles AutoCAD `0x7400` page padding).
+pub fn decompress_range(src: &[u8], min_expected: usize, max_expected: usize) -> Result<Vec<u8>> {
+    let max_expected = max_expected.max(min_expected);
+    if max_expected == 0 {
+        return Ok(Vec::new());
+    }
+    if src.is_empty() {
+        return Err(CadError::DecompressionError(
+            "empty R18 LZ77 compressed buffer".to_string(),
+        ));
+    }
+
+    let mut dst = Vec::with_capacity(min_expected.min(64 * 1024 * 1024));
     let mut si = 0usize;
 
     let read_u8 = |idx: &mut usize| -> Result<u8> {
@@ -19,142 +35,106 @@ pub fn decompress(src: &[u8], expected_size: usize) -> Result<Vec<u8>> {
         Ok(b)
     };
 
-    let read_long_len = |idx: &mut usize| -> Result<usize> {
-        let mut total = 0usize;
-        loop {
-            let b = read_u8(idx)?;
-            if b == 0 {
-                total = total.saturating_add(255);
-                if total > expected_size + 1024 {
-                    return Err(CadError::DecompressionError(
-                        "runaway long length in R18 LZ77 stream".to_string(),
-                    ));
+    let read_literal_count = |code: u8, idx: &mut usize| -> Result<usize> {
+        let mut low = usize::from(code & 0x0F);
+        if low == 0 {
+            loop {
+                let b = read_u8(idx)?;
+                if b == 0 {
+                    low = low.saturating_add(0xFF);
+                    if low > max_expected + 1024 {
+                        return Err(CadError::DecompressionError(
+                            "runaway long length in R18 LZ77 stream".to_string(),
+                        ));
+                    }
+                } else {
+                    low = low.saturating_add(0x0F + usize::from(b));
+                    break;
                 }
-            } else {
-                total = total.saturating_add(usize::from(b));
-                return Ok(total);
             }
         }
+        Ok(low)
     };
 
-    if src.is_empty() {
-        return if expected_size == 0 {
-            Ok(dst)
-        } else {
-            Err(CadError::DecompressionError(
-                "empty R18 LZ77 compressed buffer".to_string(),
-            ))
-        };
+    let read_compressed_bytes = |op: u8, valid_bits: u8, idx: &mut usize| -> Result<usize> {
+        let mut cb = usize::from(op & valid_bits);
+        if cb == 0 {
+            loop {
+                let b = read_u8(idx)?;
+                if b == 0 {
+                    cb = cb.saturating_add(0xFF);
+                    if cb > max_expected + 1024 {
+                        return Err(CadError::DecompressionError(
+                            "runaway match length in R18 LZ77 stream".to_string(),
+                        ));
+                    }
+                } else {
+                    cb = cb.saturating_add(usize::from(b) + usize::from(valid_bits));
+                    break;
+                }
+            }
+        }
+        Ok(cb + 2)
+    };
+
+    let mut opcode1 = read_u8(&mut si)?;
+
+    if opcode1 > 0x11 {
+        let count = usize::from(opcode1 - 17);
+        if si + count > src.len() {
+            return Err(CadError::DecompressionError(
+                "truncated R18 initial literal header".to_string(),
+            ));
+        }
+        dst.extend_from_slice(&src[si..si + count]);
+        si += count;
+        if si >= src.len() || dst.len() >= max_expected {
+            return finish_r18(dst, min_expected, max_expected);
+        }
+        opcode1 = read_u8(&mut si)?;
     }
 
-    let first = read_u8(&mut si)?;
-    let lit_count: usize;
-    let mut opcode1: u8;
-
-    if first <= 0x0F {
-        // Explicit literal run
-        lit_count = if first == 0 {
-            read_long_len(&mut si)? + 18
-        } else {
-            usize::from(first) + 3
-        };
-        if si + lit_count > src.len() {
+    if (opcode1 & 0xF0) == 0 {
+        let count = read_literal_count(opcode1, &mut si)? + 3;
+        if si + count > src.len() {
             return Err(CadError::DecompressionError(
                 "truncated initial R18 literal run".to_string(),
             ));
         }
-        dst.extend_from_slice(&src[si..si + lit_count]);
-        si += lit_count;
-        if si >= src.len() || dst.len() >= expected_size {
-            return finish_r18(dst, expected_size);
+        dst.extend_from_slice(&src[si..si + count]);
+        si += count;
+        if si >= src.len() || dst.len() >= max_expected {
+            return finish_r18(dst, min_expected, max_expected);
         }
         opcode1 = read_u8(&mut si)?;
-    } else if (0x12..=0x1F).contains(&first) {
-        // Alternate initial short literal header (`first - 0x11` literals)
-        lit_count = usize::from(first - 0x11);
-        if si + lit_count > src.len() {
-            return Err(CadError::DecompressionError(
-                "truncated R18 short header literals".to_string(),
-            ));
-        }
-        dst.extend_from_slice(&src[si..si + lit_count]);
-        si += lit_count;
-        if si >= src.len() || dst.len() >= expected_size {
-            return finish_r18(dst, expected_size);
-        }
-        opcode1 = read_u8(&mut si)?;
-    } else {
-        opcode1 = first;
     }
 
-    let mut last_lit_was_zero = false;
-    loop {
-        if opcode1 <= 0x0F && last_lit_was_zero {
-            let l = if opcode1 == 0 {
-                read_long_len(&mut si)? + 18
-            } else {
-                usize::from(opcode1) + 3
-            };
-            if si + l > src.len() {
-                return Err(CadError::DecompressionError(
-                    "truncated R18 literal block".to_string(),
-                ));
-            }
-            dst.extend_from_slice(&src[si..si + l]);
-            si += l;
-            last_lit_was_zero = false;
-            if dst.len() >= expected_size || si >= src.len() {
-                break;
-            }
-            opcode1 = read_u8(&mut si)?;
-            continue;
-        }
-
-        let (comp_bytes, comp_offset, trail_lit) = if opcode1 <= 0x0F {
-            // 2-byte short match when preceded by non-zero trailing literal count
-            let hi = read_u8(&mut si)?;
-            let off = ((usize::from(hi) << 2) | (usize::from(opcode1) >> 2)) + 1;
-            let lit = usize::from(opcode1 & 0x03);
-            (2usize, off, lit)
-        } else if opcode1 <= 0x1F {
-            // Long offset (`>= 0x4000`) or End-of-Stream (`offset == 0x4000`)
-            let raw_len = opcode1 & 0x07;
-            let len = if raw_len == 0 {
-                read_long_len(&mut si)? + 9
-            } else {
-                usize::from(raw_len) + 2
-            };
+    while opcode1 != 0x11 {
+        let (comp_bytes, comp_offset) = if opcode1 < 0x10 {
+            let op2 = read_u8(&mut si)?;
+            let off = (usize::from((opcode1 >> 2) & 0x03) | (usize::from(op2) << 2)) + 1;
+            (2usize, off)
+        } else if opcode1 >= 0x40 {
+            let len = usize::from(opcode1 >> 4) - 1;
+            let op2 = read_u8(&mut si)?;
+            let off = (usize::from((opcode1 >> 2) & 0x03) | (usize::from(op2) << 2)) + 1;
+            (len, off)
+        } else if opcode1 < 0x20 {
+            let len = read_compressed_bytes(opcode1, 0x07, &mut si)?;
+            let mut off = usize::from(opcode1 & 0x08) << 11;
             let lo = read_u8(&mut si)?;
             let hi = read_u8(&mut si)?;
-            let off = 0x4000
-                + (((usize::from(opcode1 & 0x08)) << 11)
-                    | (usize::from(hi) << 6)
-                    | (usize::from(lo) >> 2));
-            let lit = usize::from(lo & 0x03);
-            if off == 0x4000 && lit == 0 {
-                break;
-            }
-            (len, off, lit)
-        } else if opcode1 <= 0x3F {
-            // Medium match (`offset 1..=16384`)
-            let raw_len = opcode1 & 0x1F;
-            let len = if raw_len == 0 {
-                read_long_len(&mut si)? + 33
-            } else {
-                usize::from(raw_len) + 2
-            };
-            let lo = read_u8(&mut si)?;
-            let hi = read_u8(&mut si)?;
-            let off = ((usize::from(hi) << 6) | (usize::from(lo) >> 2)) + 1;
-            let lit = usize::from(lo & 0x03);
-            (len, off, lit)
+            off |= (usize::from(lo) >> 2) | (usize::from(hi) << 6);
+            off += 0x4000;
+            opcode1 = lo;
+            (len, off)
         } else {
-            // Short match (`0x40..=0xFF`, length `3..=8`, offset `1..=2048`)
-            let len = (usize::from(opcode1) >> 5) + 1;
+            let len = read_compressed_bytes(opcode1, 0x1F, &mut si)?;
+            let lo = read_u8(&mut si)?;
             let hi = read_u8(&mut si)?;
-            let off = ((usize::from(hi) << 3) | ((usize::from(opcode1) >> 2) & 0x07)) + 1;
-            let lit = usize::from(opcode1 & 0x03);
-            (len, off, lit)
+            let off = ((usize::from(lo) >> 2) | (usize::from(hi) << 6)) + 1;
+            opcode1 = lo;
+            (len, off)
         };
 
         if comp_offset == 0 || comp_offset > dst.len() {
@@ -163,7 +143,7 @@ pub fn decompress(src: &[u8], expected_size: usize) -> Result<Vec<u8>> {
                 dst.len()
             )));
         }
-        if dst.len() + comp_bytes > expected_size + 32 {
+        if dst.len() + comp_bytes > max_expected + 64 {
             return Err(CadError::DecompressionError(
                 "R18 LZ77 output exceeds expected size".to_string(),
             ));
@@ -174,33 +154,42 @@ pub fn decompress(src: &[u8], expected_size: usize) -> Result<Vec<u8>> {
             dst.push(b);
         }
 
-        if trail_lit > 0 {
-            if si + trail_lit > src.len() {
+        let mut lit_count = usize::from(opcode1 & 0x03);
+        if lit_count == 0 {
+            if si >= src.len() {
+                break;
+            }
+            opcode1 = read_u8(&mut si)?;
+            if (opcode1 & 0xF0) == 0 {
+                lit_count = read_literal_count(opcode1, &mut si)? + 3;
+            }
+        }
+
+        if lit_count > 0 {
+            if si + lit_count > src.len() {
                 return Err(CadError::DecompressionError(
                     "truncated R18 trailing literal bytes".to_string(),
                 ));
             }
-            dst.extend_from_slice(&src[si..si + trail_lit]);
-            si += trail_lit;
+            dst.extend_from_slice(&src[si..si + lit_count]);
+            si += lit_count;
+            if si >= src.len() {
+                break;
+            }
+            opcode1 = read_u8(&mut si)?;
         }
-        last_lit_was_zero = trail_lit == 0;
-
-        if si >= src.len() {
-            break;
-        }
-        opcode1 = read_u8(&mut si)?;
     }
 
-    finish_r18(dst, expected_size)
+    finish_r18(dst, min_expected, max_expected)
 }
 
-fn finish_r18(mut dst: Vec<u8>, expected_size: usize) -> Result<Vec<u8>> {
-    if dst.len() > expected_size {
-        dst.truncate(expected_size);
+fn finish_r18(mut dst: Vec<u8>, min_expected: usize, max_expected: usize) -> Result<Vec<u8>> {
+    if dst.len() > max_expected {
+        dst.truncate(max_expected);
     }
-    if dst.len() < expected_size {
+    if dst.len() < min_expected {
         return Err(CadError::DecompressionError(format!(
-            "R18 LZ77 decoded {} bytes, expected {expected_size}",
+            "R18 LZ77 decoded {} bytes, expected at least {min_expected}",
             dst.len()
         )));
     }
@@ -316,12 +305,12 @@ fn emit_r18_match(
     trail_bytes: &[u8],
     emit_long_len: &dyn Fn(&mut Vec<u8>, usize),
 ) {
-    if mlen <= 8 && dist <= 2048 {
-        let len_bits = ((mlen - 1) & 0x07) as u8;
+    if mlen <= 14 && dist <= 1024 {
+        let len_bits = ((mlen + 1) & 0x0F) as u8;
         let off_m1 = dist - 1;
-        let lo_off = (off_m1 & 0x07) as u8;
-        let hi_off = (off_m1 >> 3) as u8;
-        out.push((len_bits << 5) | (lo_off << 2) | (trail_lit as u8 & 0x03));
+        let lo_off = (off_m1 & 0x03) as u8;
+        let hi_off = (off_m1 >> 2) as u8;
+        out.push((len_bits << 4) | (lo_off << 2) | (trail_lit as u8 & 0x03));
         out.push(hi_off);
     } else if dist <= 16384 {
         let m_lo = mlen - 2;

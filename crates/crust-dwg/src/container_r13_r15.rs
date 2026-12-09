@@ -6,18 +6,6 @@ use crust_core::codepage::CodePage;
 use crust_core::error::{CadError, Diagnostic, ReadMode, ReadOptions, Result};
 use crust_core::version::CadVersion;
 
-const HEADER_SENTINEL_START: [u8; 16] = [
-    0xCF, 0x7B, 0x1F, 0x23, 0xFD, 0xDE, 0x38, 0xA9, 0x5F, 0x7C, 0x68, 0xB8, 0x4E, 0x6D, 0x33, 0x5F,
-];
-const HEADER_SENTINEL_END: [u8; 16] = [
-    0x30, 0x84, 0xE0, 0xDC, 0x02, 0x21, 0xC7, 0x56, 0xA0, 0x83, 0x97, 0x47, 0xB1, 0x92, 0xCC, 0xA0,
-];
-const CLASSES_SENTINEL_START: [u8; 16] = [
-    0x8D, 0xA1, 0xC4, 0xB8, 0xC4, 0xA9, 0xF8, 0xC5, 0xC0, 0xDC, 0xF4, 0x5F, 0xE7, 0xCF, 0xB6, 0x8A,
-];
-const CLASSES_SENTINEL_END: [u8; 16] = [
-    0x72, 0x5E, 0x3B, 0x47, 0x3B, 0x56, 0x07, 0x3A, 0x3F, 0x23, 0x0B, 0xA0, 0x18, 0x30, 0x49, 0x75,
-];
 const PREVIEW_SENTINEL_START: [u8; 16] = [
     0x1F, 0x25, 0x6D, 0x07, 0xD4, 0x36, 0x28, 0x28, 0x9D, 0x57, 0xCA, 0x3F, 0x9D, 0x44, 0x10, 0x2B,
 ];
@@ -27,16 +15,6 @@ const PREVIEW_SENTINEL_END: [u8; 16] = [
 const FILE_HEADER_END_SENTINEL: [u8; 16] = [
     0x95, 0xA0, 0x4E, 0x28, 0x99, 0x82, 0x1A, 0xE5, 0x5E, 0x41, 0xE0, 0x5F, 0x9D, 0x3A, 0x4D, 0x00,
 ];
-
-fn section_crc_magic(record_count: u32) -> u16 {
-    match record_count {
-        3 => 0xA598,
-        4 => 0x8101,
-        5 => 0x3CC4,
-        6 => 0x8461,
-        _ => 0x8461,
-    }
-}
 
 fn section_name_for_id(id: u8) -> &'static str {
     match id {
@@ -56,7 +34,11 @@ pub fn unpack(data: &[u8], version: CadVersion, opts: &ReadOptions) -> Result<Dw
         return Err(CadError::InvalidFormat("R13-R15 DWG header too short".to_string()));
     }
     let preview_addr = u32::from_le_bytes(data[0x0D..0x11].try_into().unwrap()) as usize;
-    let maint = data[0x12];
+    let maint = if version <= CadVersion::R14 {
+        data[0x0B]
+    } else {
+        data[0x12]
+    };
     let cp_raw = u16::from_le_bytes([data[0x13], data[0x14]]);
     let codepage = CodePage::from_dwg_id(cp_raw);
     let rec_count = u32::from_le_bytes(data[0x15..0x19].try_into().unwrap());
@@ -80,7 +62,7 @@ pub fn unpack(data: &[u8], version: CadVersion, opts: &ReadOptions) -> Result<Dw
     }
 
     let expected_crc = u16::from_le_bytes([data[pos], data[pos + 1]]);
-    let actual_crc = crc16_dwg(0xC0C1, &data[..pos]) ^ section_crc_magic(rec_count);
+    let actual_crc = crc16_dwg(0xC0C1, &data[..pos]);
     if expected_crc != actual_crc {
         let diag = Diagnostic::warning(
             "DWG_R15_HEADER_CRC",
@@ -109,27 +91,7 @@ pub fn unpack(data: &[u8], version: CadVersion, opts: &ReadOptions) -> Result<Dw
             )));
         }
         max_section_end = max_section_end.max(seeker + size);
-        let raw_slice = &data[seeker..seeker + size];
-
-        let payload = match rec_id {
-            0 => unwrap_sentineled_section(
-                raw_slice,
-                &HEADER_SENTINEL_START,
-                &HEADER_SENTINEL_END,
-                "AcDb:Header",
-                opts.mode,
-                &mut container.diagnostics,
-            )?,
-            1 => unwrap_sentineled_section(
-                raw_slice,
-                &CLASSES_SENTINEL_START,
-                &CLASSES_SENTINEL_END,
-                "AcDb:Classes",
-                opts.mode,
-                &mut container.diagnostics,
-            )?,
-            _ => raw_slice.to_vec(),
-        };
+        let payload = data[seeker..seeker + size].to_vec();
         container
             .sections
             .insert(section_name_for_id(rec_id).to_string(), payload);
@@ -163,59 +125,6 @@ pub fn unpack(data: &[u8], version: CadVersion, opts: &ReadOptions) -> Result<Dw
     Ok(container)
 }
 
-fn unwrap_sentineled_section(
-    raw: &[u8],
-    start_sent: &[u8; 16],
-    _end_sent: &[u8; 16],
-    name: &str,
-    mode: ReadMode,
-    diagnostics: &mut Vec<Diagnostic>,
-) -> Result<Vec<u8>> {
-    if raw.len() < 38 || &raw[..16] != start_sent {
-        return Err(CadError::CorruptData(format!(
-            "missing start sentinel for {name}"
-        )));
-    }
-    let data_size = u32::from_le_bytes(raw[16..20].try_into().unwrap()) as usize;
-    if 20 + data_size + 2 > raw.len() {
-        return Err(CadError::CorruptData(format!(
-            "truncated payload in {name}"
-        )));
-    }
-    let crc_offset = 20 + data_size;
-    let stored_crc = u16::from_le_bytes([raw[crc_offset], raw[crc_offset + 1]]);
-    let calc_crc = crc16_dwg(0xC0C1, &raw[16..crc_offset]);
-    if stored_crc != calc_crc {
-        if mode == ReadMode::Strict {
-            return Err(CadError::CrcMismatch {
-                context: name.to_string(),
-                expected: u64::from(stored_crc),
-                actual: u64::from(calc_crc),
-            });
-        }
-        diagnostics.push(Diagnostic::warning(
-            "DWG_SECTION_CRC",
-            format!("{name} CRC mismatch: {stored_crc:#x} != {calc_crc:#x}"),
-        ));
-    }
-    Ok(raw[20..20 + data_size].to_vec())
-}
-
-fn wrap_sentineled_section(
-    start_sent: &[u8; 16],
-    end_sent: &[u8; 16],
-    payload: &[u8],
-) -> Vec<u8> {
-    let mut out = Vec::with_capacity(16 + 4 + payload.len() + 2 + 16);
-    out.extend_from_slice(start_sent);
-    out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
-    out.extend_from_slice(payload);
-    let crc = crc16_dwg(0xC0C1, &out[16..]);
-    out.extend_from_slice(&crc.to_le_bytes());
-    out.extend_from_slice(end_sent);
-    out
-}
-
 /// Packs an R13–R15 (`R13`, `R14`, `R2000`) DWG binary buffer.
 ///
 /// Expects caller to supply `AcDb:Header`, `AcDb:Classes`, `AcDb:Handles`, `AcDb:AcDbObjects`
@@ -228,6 +137,10 @@ pub fn pack(container: &DwgContainer) -> Result<Vec<u8>> {
 
     let mut buf = vec![0u8; header_total_len];
     buf[0..6].copy_from_slice(container.version.as_code().as_bytes());
+    if container.version <= CadVersion::R14 {
+        buf[0x0B] = container.maintenance_version;
+    }
+    buf[0x0C] = 1;
     buf[0x11] = container.version.aux_header_version() as u8;
     buf[0x12] = container.maintenance_version;
     buf[0x13..0x15].copy_from_slice(&(container.codepage as u16).to_le_bytes());
@@ -246,23 +159,15 @@ pub fn pack(container: &DwgContainer) -> Result<Vec<u8>> {
     };
     buf[0x0D..0x11].copy_from_slice(&preview_addr.to_le_bytes());
 
-    let hdr_wrapped = wrap_sentineled_section(
-        &HEADER_SENTINEL_START,
-        &HEADER_SENTINEL_END,
-        container.section("AcDb:Header").unwrap_or(&[]),
-    );
+    let hdr_bytes = container.section("AcDb:Header").unwrap_or(&[]);
     let hdr_seeker = buf.len() as u32;
-    let hdr_size = hdr_wrapped.len() as u32;
-    buf.extend_from_slice(&hdr_wrapped);
+    let hdr_size = hdr_bytes.len() as u32;
+    buf.extend_from_slice(hdr_bytes);
 
-    let cls_wrapped = wrap_sentineled_section(
-        &CLASSES_SENTINEL_START,
-        &CLASSES_SENTINEL_END,
-        container.section("AcDb:Classes").unwrap_or(&[]),
-    );
+    let cls_bytes = container.section("AcDb:Classes").unwrap_or(&[]);
     let cls_seeker = buf.len() as u32;
-    let cls_size = cls_wrapped.len() as u32;
-    buf.extend_from_slice(&cls_wrapped);
+    let cls_size = cls_bytes.len() as u32;
+    buf.extend_from_slice(cls_bytes);
 
     // Object data block sits at `objects_seeker`; caller builds handle offsets relative to 0 or pre-rebased.
     // Note: if `AcDb:ObjectsBase` is handled in high-level writer, objects follow Classes directly.
@@ -303,7 +208,7 @@ pub fn pack(container: &DwgContainer) -> Result<Vec<u8>> {
         lp += 9;
     }
 
-    let crc = crc16_dwg(0xC0C1, &buf[..lp]) ^ section_crc_magic(rec_count);
+    let crc = crc16_dwg(0xC0C1, &buf[..lp]);
     buf[lp..lp + 2].copy_from_slice(&crc.to_le_bytes());
     buf[lp + 2..lp + 18].copy_from_slice(&FILE_HEADER_END_SENTINEL);
 
@@ -318,7 +223,7 @@ pub fn compute_objects_base_offset(container: &DwgContainer) -> u32 {
         .section("AcDb:Preview")
         .filter(|p| !p.is_empty())
         .map_or(0, |p| 16 + 4 + p.len() + 16);
-    let hdr_len = 16 + 4 + container.section("AcDb:Header").unwrap_or(&[]).len() + 2 + 16;
-    let cls_len = 16 + 4 + container.section("AcDb:Classes").unwrap_or(&[]).len() + 2 + 16;
+    let hdr_len = container.section("AcDb:Header").unwrap_or(&[]).len();
+    let cls_len = container.section("AcDb:Classes").unwrap_or(&[]).len();
     (header_total_len + preview_len + hdr_len + cls_len) as u32
 }

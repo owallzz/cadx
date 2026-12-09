@@ -53,8 +53,8 @@ pub fn read_non_graphical_object(
                 default_handle,
             })
         }
-        (_, "ACDBPLACEHOLDER") => CadObjectKind::Placeholder,
-        (_, "XRECORD") => {
+        (0x50, _) | (_, "ACDBPLACEHOLDER") => CadObjectKind::Placeholder,
+        (0x4F, _) | (_, "XRECORD") => {
             let num_bytes = (frame.main.read_bl_u32()? as usize).min(10_000_000);
             let cloning = if ver >= CadVersion::R2000 {
                 frame.main.read_bs_u16()?
@@ -73,21 +73,26 @@ pub fn read_non_graphical_object(
             })
         }
         (_, "PLOTSETTINGS") => CadObjectKind::PlotSettings(read_plot_settings(frame)?),
-        (_, "LAYOUT") => {
+        (0x52, _) | (_, "LAYOUT") => {
             let ps = read_plot_settings(frame)?;
             let name = read_str_from(frame.strings.as_mut(), &mut frame.main)?;
             let tab_order = frame.main.read_bl()?;
             let control_flags = frame.main.read_bs()?;
-            let elevation = frame.main.read_bd()?;
-            let insbase = frame.main.read_3bd()?;
+            let ucs_origin = frame.main.read_3bd()?;
             let limmin = frame.main.read_2rd()?;
             let limmax = frame.main.read_2rd()?;
-            let extmin = frame.main.read_3bd()?;
-            let extmax = frame.main.read_3bd()?;
-            let ucs_origin = frame.main.read_3bd()?;
+            let insbase = frame.main.read_3bd()?;
             let ucs_xdir = frame.main.read_3bd()?.to_vec3();
             let ucs_ydir = frame.main.read_3bd()?.to_vec3();
+            let elevation = frame.main.read_bd()?;
             let ucs_ortho_type = frame.main.read_bs()?;
+            let extmin = frame.main.read_3bd()?;
+            let extmax = frame.main.read_3bd()?;
+            let vp_count = if ver >= CadVersion::R2004 {
+                frame.main.read_bl_u32()? as usize
+            } else {
+                0
+            };
             let block_record_handle = if frame.handles.remaining_bits() >= 8 {
                 frame.handles.read_handle(obj_h)?.1
             } else {
@@ -98,6 +103,21 @@ pub fn read_non_graphical_object(
             } else {
                 Handle::NULL
             };
+            let base_ucs_handle = if frame.handles.remaining_bits() >= 8 {
+                frame.handles.read_handle(obj_h)?.1
+            } else {
+                Handle::NULL
+            };
+            let ucs_handle = if frame.handles.remaining_bits() >= 8 {
+                frame.handles.read_handle(obj_h)?.1
+            } else {
+                Handle::NULL
+            };
+            for _ in 0..vp_count.min(4096) {
+                if frame.handles.remaining_bits() >= 8 {
+                    let _ = frame.handles.read_handle(obj_h)?;
+                }
+            }
             CadObjectKind::Layout(LayoutObject {
                 plot_settings: ps,
                 name,
@@ -115,7 +135,8 @@ pub fn read_non_graphical_object(
                 ucs_ortho_type,
                 block_record_handle,
                 last_viewport_handle,
-                ..Default::default()
+                ucs_handle,
+                base_ucs_handle,
             })
         }
         (0x49, _) | (_, "MLINESTYLE") => {
@@ -130,7 +151,14 @@ pub fn read_non_graphical_object(
             for _ in 0..n_el {
                 let offset = frame.main.read_bd()?;
                 let color = frame.main.read_cmc(frame.strings.as_mut())?;
-                let lt_idx = frame.main.read_bs()?;
+                let lt_idx = if ver >= CadVersion::R2018 {
+                    if frame.handles.remaining_bits() >= 8 {
+                        let _ = frame.handles.read_handle(obj_h);
+                    }
+                    0
+                } else {
+                    frame.main.read_bs()?
+                };
                 elements.push(MLineStyleElement {
                     offset,
                     color,
@@ -172,7 +200,12 @@ pub fn read_non_graphical_object(
             CadObjectKind::DictionaryVar(DictionaryVarObject { schema, value })
         }
         (_, "SORTENTSTABLE") => {
-            // Errata: Sorthandles live in MAIN stream (`H` code 0), entity handles live in HANDLES stream!
+            // Errata: block_handle is first in HANDLES stream; sorthands live in MAIN stream!
+            let block_handle = if frame.handles.remaining_bits() >= 8 {
+                frame.handles.read_handle(obj_h)?.1
+            } else {
+                Handle::NULL
+            };
             let count = (frame.main.read_bl_u32()? as usize).min(1_000_000);
             let mut entries = Vec::with_capacity(count);
             for _ in 0..count {
@@ -188,11 +221,6 @@ pub fn read_non_graphical_object(
                 };
                 entries.push((sort_h, ent_h));
             }
-            let block_handle = if frame.handles.remaining_bits() >= 8 {
-                frame.handles.read_handle(obj_h)?.1
-            } else {
-                Handle::NULL
-            };
             CadObjectKind::SortEntsTable(SortEntsTableObject {
                 block_handle,
                 entries,
@@ -297,6 +325,9 @@ fn read_dictionary(
     ver: CadVersion,
 ) -> Result<DictionaryObject> {
     let count = (frame.main.read_bl_u32()? as usize).min(1_000_000);
+    if ver == CadVersion::R14 {
+        let _unk_r14 = frame.main.read_rc()?;
+    }
     let duplicate_cloning = if ver >= CadVersion::R2000 {
         frame.main.read_bs_u16()?
     } else {
@@ -325,6 +356,7 @@ fn read_dictionary(
 }
 
 fn read_plot_settings(frame: &mut ParsedObjectFrame<'_>) -> Result<PlotSettingsObject> {
+    let ver = frame.main.version;
     let page_setup_name = read_str_from(frame.strings.as_mut(), &mut frame.main)?;
     let printer_name = read_str_from(frame.strings.as_mut(), &mut frame.main)?;
     let flags = frame.main.read_bs()? as i32;
@@ -341,11 +373,24 @@ fn read_plot_settings(frame: &mut ParsedObjectFrame<'_>) -> Result<PlotSettingsO
     let plot_type = frame.main.read_bs()?;
     let window_min = frame.main.read_2bd()?;
     let window_max = frame.main.read_2bd()?;
-    let plot_view_name = read_str_from(frame.strings.as_mut(), &mut frame.main)?;
+    let plot_view_name = if ver <= CadVersion::R2000 {
+        read_str_from(frame.strings.as_mut(), &mut frame.main)?
+    } else {
+        if frame.handles.remaining_bits() >= 8 {
+            let _plot_view_h = frame.handles.read_handle(frame.handle)?;
+        }
+        String::new()
+    };
     let scale_numerator = frame.main.read_bd()?;
     let scale_denominator = frame.main.read_bd()?;
     let current_style_sheet = read_str_from(frame.strings.as_mut(), &mut frame.main)?;
     let standard_scale_type = frame.main.read_bs()?;
+    if ver >= CadVersion::R2004 {
+        let _shade_plot_mode = frame.main.read_bs()?;
+        let _shade_plot_res = frame.main.read_bs()?;
+        let _shade_plot_dpi = frame.main.read_bs()?;
+        let _paper_img_origin = frame.main.read_2bd()?;
+    }
     Ok(PlotSettingsObject {
         page_setup_name,
         printer_name,
@@ -426,28 +471,33 @@ pub fn write_non_graphical_object(
             w.write_bytes(&payload);
             class_num("XRECORD")
         }
-        CadObjectKind::PlotSettings(ps) => {
-            write_plot_settings_body(ps, &mut w, ss_opt.as_deref_mut());
-            class_num("PLOTSETTINGS")
-        }
         CadObjectKind::Layout(lay) => {
-            write_plot_settings_body(&lay.plot_settings, &mut w, ss_opt.as_deref_mut());
+            write_plot_settings_body(&lay.plot_settings, &mut w, ss_opt.as_deref_mut(), &mut hw);
             write_str_to(ss_opt.as_deref_mut(), &mut w, &lay.name);
             w.write_bl(lay.tab_order);
             w.write_bs(lay.control_flags);
-            w.write_bd(lay.elevation);
-            w.write_3bd(lay.insbase);
+            w.write_3bd(lay.ucs_origin);
             w.write_2rd(lay.limmin);
             w.write_2rd(lay.limmax);
-            w.write_3bd(lay.extmin);
-            w.write_3bd(lay.extmax);
-            w.write_3bd(lay.ucs_origin);
+            w.write_3bd(lay.insbase);
             w.write_3bd(lay.ucs_xdir.to_point3());
             w.write_3bd(lay.ucs_ydir.to_point3());
+            w.write_bd(lay.elevation);
             w.write_bs(lay.ucs_ortho_type);
+            w.write_3bd(lay.extmin);
+            w.write_3bd(lay.extmax);
+            if version >= CadVersion::R2004 {
+                w.write_bl_u32(0);
+            }
             hw.write_handle(4, lay.block_record_handle);
             hw.write_handle(4, lay.last_viewport_handle);
+            hw.write_handle(5, lay.base_ucs_handle);
+            hw.write_handle(5, lay.ucs_handle);
             class_num("LAYOUT")
+        }
+        CadObjectKind::PlotSettings(ps) => {
+            write_plot_settings_body(ps, &mut w, ss_opt.as_deref_mut(), &mut hw);
+            class_num("PLOTSETTINGS")
         }
         CadObjectKind::MLineStyle(ml) => {
             write_str_to(ss_opt.as_deref_mut(), &mut w, &ml.name);
@@ -460,7 +510,11 @@ pub fn write_non_graphical_object(
             for el in &ml.elements {
                 w.write_bd(el.offset);
                 w.write_cmc(&el.color, ss_opt.as_deref_mut());
-                w.write_bs(el.linetype_index);
+                if version >= CadVersion::R2018 {
+                    hw.write_handle(5, Handle::NULL);
+                } else {
+                    w.write_bs(el.linetype_index);
+                }
             }
             0x49
         }
@@ -478,12 +532,12 @@ pub fn write_non_graphical_object(
             class_num("DICTIONARYVAR")
         }
         CadObjectKind::SortEntsTable(se) => {
+            hw.write_handle(4, se.block_handle);
             w.write_bl_u32(se.entries.len() as u32);
             for &(sh, eh) in &se.entries {
                 w.write_handle(0, sh);
                 hw.write_handle(4, eh);
             }
-            hw.write_handle(4, se.block_handle);
             class_num("SORTENTSTABLE")
         }
         CadObjectKind::ImageDef(id) => {
@@ -567,6 +621,9 @@ fn write_dictionary_body(
     hw: &mut BitWriter,
 ) {
     w.write_bl_u32(d.entries.len() as u32);
+    if w.version == CadVersion::R14 {
+        w.write_rc(0);
+    }
     if w.version >= CadVersion::R2000 {
         w.write_bs_u16(d.duplicate_cloning);
         w.write_rc(u8::from(d.hard_owner));
@@ -582,6 +639,7 @@ fn write_plot_settings_body(
     ps: &PlotSettingsObject,
     w: &mut BitWriter,
     mut ss: Option<&mut BitWriter>,
+    hw: &mut BitWriter,
 ) {
     write_str_to(ss.as_deref_mut(), w, &ps.page_setup_name);
     write_str_to(ss.as_deref_mut(), w, &ps.printer_name);
@@ -599,11 +657,21 @@ fn write_plot_settings_body(
     w.write_bs(ps.plot_type);
     w.write_2bd(ps.window_min);
     w.write_2bd(ps.window_max);
-    write_str_to(ss.as_deref_mut(), w, &ps.plot_view_name);
+    if w.version <= CadVersion::R2000 {
+        write_str_to(ss.as_deref_mut(), w, &ps.plot_view_name);
+    } else {
+        hw.write_handle(5, Handle::NULL);
+    }
     w.write_bd(ps.scale_numerator);
     w.write_bd(ps.scale_denominator);
     write_str_to(ss, w, &ps.current_style_sheet);
     w.write_bs(ps.standard_scale_type);
+    if w.version >= CadVersion::R2004 {
+        w.write_bs(0);
+        w.write_bs(0);
+        w.write_bs(300);
+        w.write_2bd(crust_core::math::Point2::ZERO);
+    }
 }
 
 fn encode_xrecord_entries(entries: &[GroupPair], version: CadVersion, codepage: CodePage) -> Vec<u8> {

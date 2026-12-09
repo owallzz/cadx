@@ -4,7 +4,7 @@ use crust_core::codepage::CodePage;
 use crust_core::error::{CadError, Result};
 use crust_core::handle::{Handle, HandleRef, HandleRefKind};
 use crust_core::math::{Point2, Point3, Vec3};
-use crust_core::style::Color;
+use crust_core::style::{Color, Transparency};
 use crust_core::version::CadVersion;
 
 /// Reads AutoCAD DWG bit-packed fields (MSB-first within each byte, LE multi-byte numbers).
@@ -468,6 +468,33 @@ impl<'a> BitReader<'a> {
         }
         Ok(Color::from_dwg_cmc(idx, rgb_raw, book_and_name))
     }
+
+    /// Reads an entity `ENC` color (`R13–R2000`: `BS`, `R2004+`: flags + optional `BL` RGB + optional `BL` transparency).
+    pub fn read_en_color(&mut self) -> Result<(Color, Transparency, bool)> {
+        if !self.version.is_r2004_or_later() {
+            let idx = self.read_bs()?;
+            return Ok((Color::from_dxf_aci(idx), Transparency::ByLayer, false));
+        }
+        let raw = self.read_bs_u16()?;
+        if raw == 0 {
+            return Ok((Color::ByBlock, Transparency::ByLayer, false));
+        }
+        let is_book_color = (raw & 0x4000) != 0;
+        let color = if is_book_color {
+            Color::ByBlock
+        } else if (raw & 0x8000) != 0 {
+            let rgb_raw = self.read_bl_u32()?;
+            Color::from_dwg_cmc(0, rgb_raw, None)
+        } else {
+            Color::from_dxf_aci((raw & 0x0FFF) as i16)
+        };
+        let transparency = if (raw & 0x2000) != 0 {
+            Transparency::from_dwg_u32(self.read_bl_u32()?)
+        } else {
+            Transparency::ByLayer
+        };
+        Ok((color, transparency, is_book_color))
+    }
 }
 
 /// Helper reading string from `string_stream` when `R2007+`, otherwise from `main`.
@@ -871,6 +898,36 @@ impl BitWriter {
             }
         } else {
             self.write_rc(0);
+        }
+    }
+
+    /// Writes an entity `ENC` color (`R13–R2000`: `BS`, `R2004+`: flags + optional `BL` RGB + optional `BL` transparency).
+    pub fn write_en_color(&mut self, color: &Color, transparency: Transparency) {
+        if !self.version.is_r2004_or_later() {
+            self.write_bs(color.to_dxf_aci());
+            return;
+        }
+        let mut has_rgb = false;
+        let mut code: u16 = match color {
+            Color::ByLayer | Color::None => 256,
+            Color::ByBlock => 0,
+            Color::Index(i) => u16::from(*i),
+            Color::TrueColor { .. } | Color::ColorBook { .. } => {
+                has_rgb = true;
+                0x8000 | ((color.to_dxf_aci() as u16) & 0x0FFF)
+            }
+        };
+        let has_trans = !matches!(transparency, Transparency::ByLayer);
+        if has_trans {
+            code |= 0x2000;
+        }
+        self.write_bs_u16(code);
+        if has_rgb {
+            let (_, rgb_raw, _) = color.to_dwg_cmc();
+            self.write_bl_u32(rgb_raw);
+        }
+        if has_trans {
+            self.write_bl_u32(transparency.to_dwg_u32());
         }
     }
 

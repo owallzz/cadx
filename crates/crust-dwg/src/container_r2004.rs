@@ -64,14 +64,18 @@ pub fn unpack(data: &[u8], version: CadVersion, opts: &ReadOptions) -> Result<Dw
     let page_map_raw = read_system_page(data, sec_page_map_addr, opts, &mut container.diagnostics)?;
     let mut page_offsets: BTreeMap<u32, usize> = BTreeMap::new();
     let mut cur_file_off = 0x100usize;
-    for chunk in page_map_raw.chunks_exact(8) {
-        let pno = i32::from_le_bytes(chunk[0..4].try_into().unwrap());
-        let psize = u32::from_le_bytes(chunk[4..8].try_into().unwrap()) as usize;
-        if pno == 0 {
-            break;
-        }
+    let mut pm_pos = 0usize;
+    while pm_pos + 8 <= page_map_raw.len() {
+        let pno = i32::from_le_bytes(page_map_raw[pm_pos..pm_pos + 4].try_into().unwrap());
+        let psize = u32::from_le_bytes(page_map_raw[pm_pos + 4..pm_pos + 8].try_into().unwrap()) as usize;
+        pm_pos += 8;
         if pno > 0 {
             page_offsets.insert(pno as u32, cur_file_off);
+        } else if pno < 0 {
+            // Negative page number denotes a gap record followed by 16 bytes (Parent, Left, Right, 0x00)
+            pm_pos = pm_pos.saturating_add(16);
+        } else if psize == 0 {
+            break;
         }
         cur_file_off = cur_file_off.saturating_add(psize);
     }
@@ -180,13 +184,20 @@ pub fn unpack(data: &[u8], version: CadVersion, opts: &ReadOptions) -> Result<Dw
             }
 
             let expected_decomp = max_decomp.min(section_size.saturating_sub(start_off));
+            let comp_end = (data_start + on_disk_comp).min(data.len());
             let decoded = if compressed == 2 {
-                lz77_r18::decompress(&data[data_start..data_start + data_size], expected_decomp)?
+                lz77_r18::decompress_range(
+                    &data[data_start..comp_end],
+                    expected_decomp,
+                    max_decomp.max(expected_decomp),
+                )?
             } else {
                 let copy_len = data_size.min(expected_decomp);
                 data[data_start..data_start + copy_len].to_vec()
             };
-            let copy_n = decoded.len().min(out_buf.len().saturating_sub(start_off));
+            let copy_n = expected_decomp
+                .min(decoded.len())
+                .min(out_buf.len().saturating_sub(start_off));
             out_buf[start_off..start_off + copy_n].copy_from_slice(&decoded[..copy_n]);
         }
 

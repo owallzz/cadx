@@ -7,7 +7,7 @@ use crust_core::entities::EntityCommon;
 use crust_core::error::{CadError, Diagnostic, ReadMode, Result};
 use crust_core::handle::Handle;
 use crust_core::math::Point3;
-use crust_core::style::{LineWeight, PlotStyleMode, Transparency};
+use crust_core::style::{LineWeight, PlotStyleMode};
 use crust_core::version::CadVersion;
 use crust_core::xdata::{ExtendedData, ProxyGraphics, XDataItem};
 use crust_core::Document;
@@ -464,62 +464,17 @@ pub fn build_object_record(
 pub fn read_entity_common(frame: &mut ParsedObjectFrame<'_>) -> Result<(EntityCommon, u8)> {
     let ver = frame.main.version;
     let r = &mut frame.main;
-
-    let entity_mode = r.read_bb()?;
-    let num_reactors = r.read_bl_u32()? as usize;
-    let xdic_missing = if ver >= CadVersion::R2004 {
-        r.read_bit()?
-    } else {
-        false
-    };
-    let no_links = if ver <= CadVersion::R2000 {
-        r.read_bit()?
-    } else {
-        false
-    };
-
-    let color = r.read_cmc(frame.strings.as_mut())?;
-    let ltype_scale = r.read_bd()?;
-    let (ltype_flags, plot_flags) = if ver >= CadVersion::R2000 {
-        (r.read_bb()?, r.read_bb()?)
-    } else {
-        (0, 0)
-    };
-    let material_flags = if ver >= CadVersion::R2007 {
-        r.read_bb()?
-    } else {
-        0
-    };
-    let shadow_mode = if ver >= CadVersion::R2007 {
-        r.read_rc()?
-    } else {
-        0
-    };
-    let invisible = (r.read_bs()? & 1) != 0;
-    let lineweight = if ver >= CadVersion::R2000 {
-        LineWeight::from_dwg_index(r.read_rc()?)
-    } else {
-        LineWeight::ByLayer
-    };
-    let transparency = if ver >= CadVersion::R2004 {
-        let has_t = r.read_bit()?;
-        if has_t {
-            Transparency::from_dwg_u32(r.read_bl_u32()?)
-        } else {
-            Transparency::ByLayer
-        }
-    } else {
-        Transparency::ByLayer
-    };
-
-    // Read entity handles from handle stream
     let hr = &mut frame.handles;
     let obj_h = frame.handle;
+
+    let entity_mode = r.read_bb()?;
     let owner_handle = if entity_mode == 0 && hr.remaining_bits() >= 8 {
         hr.read_handle(obj_h)?.1
     } else {
         Handle::NULL
     };
+
+    let num_reactors = r.read_bl_u32()? as usize;
     let mut reactors = Vec::with_capacity(num_reactors.min(4096));
     for _ in 0..num_reactors {
         if hr.remaining_bits() < 8 {
@@ -527,38 +482,127 @@ pub fn read_entity_common(frame: &mut ParsedObjectFrame<'_>) -> Result<(EntityCo
         }
         reactors.push(hr.read_handle(obj_h)?.1);
     }
+
+    let xdic_missing = if ver >= CadVersion::R2004 {
+        r.read_bit()?
+    } else {
+        false
+    };
     let xdic_handle = if !xdic_missing && hr.remaining_bits() >= 8 {
         hr.read_handle(obj_h)?.1
     } else {
         Handle::NULL
     };
 
-    // R13-R2000 prev/next entity pointers if `no_links == false`
-    if ver <= CadVersion::R2000 && !no_links && hr.remaining_bits() >= 16 {
-        let _ = hr.read_handle(obj_h)?;
-        let _ = hr.read_handle(obj_h)?;
+    if ver >= CadVersion::R2013 {
+        let _has_ds_binary_data = r.read_bit()?;
     }
 
+    if ver <= CadVersion::R14 {
+        let layer_handle = if hr.remaining_bits() >= 8 {
+            hr.read_handle(obj_h)?.1
+        } else {
+            Handle::NULL
+        };
+        let is_bylayer_lt = r.read_bit()?;
+        let linetype_handle = if !is_bylayer_lt && hr.remaining_bits() >= 8 {
+            hr.read_handle(obj_h)?.1
+        } else {
+            Handle::NULL
+        };
+        let no_links = r.read_bit()?;
+        if !no_links && hr.remaining_bits() >= 16 {
+            let _ = hr.read_handle(obj_h)?;
+            let _ = hr.read_handle(obj_h)?;
+        }
+        let (color, transparency, _) = r.read_en_color()?;
+        let ltype_scale = r.read_bd()?;
+        let invisible = (r.read_bs()? & 1) != 0;
+
+        let common = EntityCommon {
+            handle: frame.handle,
+            owner_handle,
+            layer: "0".to_string(),
+            layer_handle,
+            linetype: "BYLAYER".to_string(),
+            linetype_handle,
+            color,
+            lineweight: LineWeight::ByLayer,
+            transparency,
+            linetype_scale: ltype_scale,
+            invisible,
+            in_paperspace: entity_mode == 1,
+            plotstyle_mode: PlotStyleMode::ByLayer,
+            plotstyle_handle: Handle::NULL,
+            material_handle: Handle::NULL,
+            shadow_mode: 0,
+            reactors,
+            xdic_handle,
+            proxy_graphics: frame.proxy_graphics.clone(),
+            xdata: frame.eed.clone(),
+        };
+        return Ok((common, entity_mode));
+    }
+
+    // R2000+
+    if ver <= CadVersion::R2000 {
+        let no_links = r.read_bit()?;
+        if !no_links && hr.remaining_bits() >= 16 {
+            let _ = hr.read_handle(obj_h)?;
+            let _ = hr.read_handle(obj_h)?;
+        }
+    }
+
+    let (color, transparency, is_book_color) = r.read_en_color()?;
+    if ver >= CadVersion::R2004 && is_book_color && hr.remaining_bits() >= 8 {
+        let _color_handle = hr.read_handle(obj_h)?;
+    }
+
+    let ltype_scale = r.read_bd()?;
     let layer_handle = if hr.remaining_bits() >= 8 {
         hr.read_handle(obj_h)?.1
     } else {
         Handle::NULL
     };
-    let linetype_handle = if (ver < CadVersion::R2000 || ltype_flags == 3) && hr.remaining_bits() >= 8 {
+
+    let ltype_flags = r.read_bb()?;
+    let linetype_handle = if ltype_flags == 3 && hr.remaining_bits() >= 8 {
         hr.read_handle(obj_h)?.1
     } else {
         Handle::NULL
     };
-    let plotstyle_handle = if ver >= CadVersion::R2000 && plot_flags == 3 && hr.remaining_bits() >= 8 {
+
+    let (material_flags, material_handle, shadow_mode) = if ver >= CadVersion::R2007 {
+        let mf = r.read_bb()?;
+        let mh = if mf == 3 && hr.remaining_bits() >= 8 {
+            hr.read_handle(obj_h)?.1
+        } else {
+            Handle::NULL
+        };
+        let sm = r.read_rc()?;
+        (mf, mh, sm)
+    } else {
+        (0, Handle::NULL, 0)
+    };
+    let _ = material_flags;
+
+    let plot_flags = r.read_bb()?;
+    let plotstyle_handle = if plot_flags == 3 && hr.remaining_bits() >= 8 {
         hr.read_handle(obj_h)?.1
     } else {
         Handle::NULL
     };
-    let material_handle = if ver >= CadVersion::R2007 && material_flags == 3 && hr.remaining_bits() >= 8 {
-        hr.read_handle(obj_h)?.1
-    } else {
-        Handle::NULL
-    };
+
+    if ver >= CadVersion::R2010 {
+        for _ in 0..3 {
+            if r.read_bit()? && hr.remaining_bits() >= 8 {
+                let _vs_handle = hr.read_handle(obj_h)?;
+            }
+        }
+    }
+
+    let invisible = (r.read_bs()? & 1) != 0;
+    let lineweight = LineWeight::from_dwg_index(r.read_rc()?);
 
     let common = EntityCommon {
         handle: frame.handle,
@@ -577,7 +621,7 @@ pub fn read_entity_common(frame: &mut ParsedObjectFrame<'_>) -> Result<(EntityCo
         transparency,
         linetype_scale: ltype_scale,
         invisible,
-        in_paperspace: entity_mode == 2,
+        in_paperspace: entity_mode == 1,
         plotstyle_mode: PlotStyleMode::from_u8(plot_flags),
         plotstyle_handle,
         material_handle,
@@ -598,26 +642,60 @@ pub fn write_entity_common(
     strings: Option<&mut BitWriter>,
     hw: &mut BitWriter,
 ) {
+    let _ = strings;
     let ver = w.version;
     let entity_mode = if !common.owner_handle.is_null() {
         0u8
     } else if common.in_paperspace {
-        2u8
+        1u8
     } else {
-        0u8
+        2u8
     };
 
     w.write_bb(entity_mode);
+    if entity_mode == 0 {
+        hw.write_handle(4, common.owner_handle);
+    }
+
     w.write_bl_u32(common.reactors.len() as u32);
+    for &rh in &common.reactors {
+        hw.write_handle(4, rh);
+    }
+
     if ver >= CadVersion::R2004 {
         w.write_bit(common.xdic_handle.is_null());
     }
+    if ver < CadVersion::R2004 || !common.xdic_handle.is_null() {
+        hw.write_handle(3, common.xdic_handle);
+    }
+    if ver >= CadVersion::R2013 {
+        w.write_bit(false);
+    }
+
+    if ver <= CadVersion::R14 {
+        hw.write_handle(5, common.layer_handle);
+        let is_bylayer_lt = common.linetype.eq_ignore_ascii_case("BYLAYER")
+            && common.linetype_handle.is_null();
+        w.write_bit(is_bylayer_lt);
+        if !is_bylayer_lt {
+            hw.write_handle(5, common.linetype_handle);
+        }
+        w.write_bit(true); // no_links = true
+        w.write_en_color(&common.color, common.transparency);
+        w.write_bd(common.linetype_scale);
+        w.write_bs(i16::from(common.invisible));
+        return;
+    }
+
     if ver <= CadVersion::R2000 {
         w.write_bit(true); // no_links = true
     }
 
-    w.write_cmc(&common.color, strings);
+    w.write_en_color(&common.color, common.transparency);
     w.write_bd(common.linetype_scale);
+
+    hw.write_handle(5, common.layer_handle);
+
     let ltype_flags = if common.linetype.eq_ignore_ascii_case("BYLAYER") {
         0u8
     } else if common.linetype.eq_ignore_ascii_case("BYBLOCK") {
@@ -627,52 +705,38 @@ pub fn write_entity_common(
     } else {
         3u8
     };
+    w.write_bb(ltype_flags);
+    if ltype_flags == 3 {
+        hw.write_handle(5, common.linetype_handle);
+    }
+
+    if ver >= CadVersion::R2007 {
+        let mat_flags = if common.material_handle.is_null() { 0u8 } else { 3u8 };
+        w.write_bb(mat_flags);
+        if mat_flags == 3 {
+            hw.write_handle(5, common.material_handle);
+        }
+        w.write_rc(common.shadow_mode);
+    }
+
     let plot_flags = if common.plotstyle_handle.is_null() {
         common.plotstyle_mode as u8
     } else {
         3u8
     };
-    if ver >= CadVersion::R2000 {
-        w.write_bb(ltype_flags);
-        w.write_bb(plot_flags);
-    }
-    let mat_flags = if common.material_handle.is_null() { 0u8 } else { 3u8 };
-    if ver >= CadVersion::R2007 {
-        w.write_bb(mat_flags);
-        w.write_rc(common.shadow_mode);
-    }
-    w.write_bs(i16::from(common.invisible));
-    if ver >= CadVersion::R2000 {
-        w.write_rc(common.lineweight.to_dwg_index());
-    }
-    if ver >= CadVersion::R2004 {
-        if matches!(common.transparency, Transparency::ByLayer) {
-            w.write_bit(false);
-        } else {
-            w.write_bit(true);
-            w.write_bl_u32(common.transparency.to_dwg_u32());
-        }
-    }
-
-    if entity_mode == 0 {
-        hw.write_handle(4, common.owner_handle);
-    }
-    for &rh in &common.reactors {
-        hw.write_handle(4, rh);
-    }
-    if ver < CadVersion::R2004 || !common.xdic_handle.is_null() {
-        hw.write_handle(3, common.xdic_handle);
-    }
-    hw.write_handle(5, common.layer_handle);
-    if ver < CadVersion::R2000 || ltype_flags == 3 {
-        hw.write_handle(5, common.linetype_handle);
-    }
-    if ver >= CadVersion::R2000 && plot_flags == 3 {
+    w.write_bb(plot_flags);
+    if plot_flags == 3 {
         hw.write_handle(5, common.plotstyle_handle);
     }
-    if ver >= CadVersion::R2007 && mat_flags == 3 {
-        hw.write_handle(5, common.material_handle);
+
+    if ver >= CadVersion::R2010 {
+        w.write_bit(false);
+        w.write_bit(false);
+        w.write_bit(false);
     }
+
+    w.write_bs(i16::from(common.invisible));
+    w.write_rc(common.lineweight.to_dwg_index());
 }
 
 /// Helper skipping optional `num_reactors` + `xdic` handles in non-entity objects' headers.
@@ -681,12 +745,6 @@ pub fn read_non_entity_header(
 ) -> Result<(Handle, Vec<Handle>, Handle)> {
     let ver = frame.main.version;
     let r = &mut frame.main;
-    let num_reactors = r.read_bl_u32()? as usize;
-    let xdic_missing = if ver >= CadVersion::R2004 {
-        r.read_bit()?
-    } else {
-        false
-    };
     let obj_h = frame.handle;
     let hr = &mut frame.handles;
     let owner = if hr.remaining_bits() >= 8 {
@@ -694,6 +752,15 @@ pub fn read_non_entity_header(
     } else {
         Handle::NULL
     };
+    let num_reactors = r.read_bl_u32()? as usize;
+    let xdic_missing = if ver >= CadVersion::R2004 {
+        r.read_bit()?
+    } else {
+        false
+    };
+    if ver >= CadVersion::R2013 {
+        let _has_ds_binary_data = r.read_bit()?;
+    }
     let mut reactors = Vec::with_capacity(num_reactors.min(4096));
     for _ in 0..num_reactors {
         if hr.remaining_bits() < 8 {
@@ -719,6 +786,9 @@ pub fn write_non_entity_header(
     w.write_bl_u32(reactors.len() as u32);
     if w.version >= CadVersion::R2004 {
         w.write_bit(xdic.is_null());
+    }
+    if w.version >= CadVersion::R2013 {
+        w.write_bit(false);
     }
     hw.write_handle(4, owner);
     for &rh in reactors {
