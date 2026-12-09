@@ -134,7 +134,7 @@ jobs:
             cli_src: target/release/cadx.exe
             cli_dest: cadx.exe
             ffi_shared: target/release/cadx_ffi.dll
-            ffi_static: target/release/cadx_ffi.dll.lib
+            ffi_static: target/release/cadx_ffi.lib
     steps:
       - uses: actions/checkout@v4
 
@@ -176,7 +176,7 @@ jobs:
           Compress-Archive -Path "staging/cli-$tgt/*" -DestinationPath "staging/archives/cadx-$ver-$tgt.zip"
 
           Copy-Item crates/cadx-ffi/include/cadx.h, crates/cadx-ffi/include/cadx.hpp "staging/ffi-$tgt/include/"
-          Copy-Item "${{ matrix.ffi_shared }}", "${{ matrix.ffi_static }}" "staging/ffi-$tgt/lib/"
+          Copy-Item "${{ matrix.ffi_shared }}", "${{ matrix.ffi_static }}", "target/release/cadx_ffi.dll.lib" "staging/ffi-$tgt/lib/"
           Copy-Item README.md, LICENSE-MIT, LICENSE-APACHE "staging/ffi-$tgt/"
           Compress-Archive -Path "staging/ffi-$tgt/*" -DestinationPath "staging/archives/cadx-ffi-$ver-$tgt.zip"
 
