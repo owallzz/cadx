@@ -1,7 +1,12 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  detectFormat as wasmDetectFormat,
+  initSync as initWasmSync,
+  WasmCadDocument as WebWasmCadDocument,
+} from "../wasm/web/cadx_wasm.js";
 
 /** Supported CAD version strings accepted by read/write APIs. */
 export type CadVersionCode =
@@ -199,9 +204,12 @@ function loadNativeModule(): NativeModule | null {
 
 function loadWasmNodeModule(): WasmModule {
   if (cachedNodeWasm) return cachedNodeWasm;
-  const req = createRequire(import.meta.url);
-  const wasmJs = resolve(hereDir, "..", "wasm", "node", "cadx_wasm.js");
-  cachedNodeWasm = req(wasmJs) as WasmModule;
+  const wasmPath = resolve(hereDir, "..", "wasm", "web", "cadx_wasm_bg.wasm");
+  initWasmSync({ module: readFileSync(wasmPath) });
+  cachedNodeWasm = {
+    detectFormat: wasmDetectFormat,
+    WasmCadDocument: WebWasmCadDocument as unknown as WasmModule["WasmCadDocument"],
+  };
   return cachedNodeWasm;
 }
 

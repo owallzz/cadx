@@ -223,16 +223,15 @@ jobs:
         if: steps.cache-wbg.outputs.cache-hit != 'true'
         run: cargo install --locked wasm-bindgen-cli --version "${{ steps.wbg.outputs.version }}"
 
-      - name: Build cadx-wasm (nodejs & web targets)
+      - name: Build cadx-wasm (web ESM target)
         run: |
           cargo build --release --locked -p cadx-wasm --target wasm32-unknown-unknown
-          wasm-bindgen target/wasm32-unknown-unknown/release/cadx_wasm.wasm --target nodejs --out-dir staging-wasm/node
           wasm-bindgen target/wasm32-unknown-unknown/release/cadx_wasm.wasm --target web --out-dir staging-wasm/web
 
       - uses: actions/upload-artifact@v4
         with:
-          name: wasm-bindings
-          path: staging-wasm/
+          name: wasm-web
+          path: staging-wasm/web/*
           if-no-files-found: error
 
   build-python-wheels:
@@ -399,8 +398,8 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          name: wasm-bindings
-          path: packages/cadx-ts/wasm
+          name: wasm-web
+          path: packages/cadx-ts/wasm/web
 
       - uses: actions/download-artifact@v4
         with:

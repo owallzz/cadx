@@ -9,17 +9,17 @@ description = "Ergonomic Python bindings for reading, manipulating, and writing 
 readme = "README.md"
 requires-python = ">=3.9"
 license = { text = "MIT OR Apache-2.0" }
-
-[project.urls]
-Homepage = "https://github.com/owallzz/cadx"
-Repository = "https://github.com/owallzz/cadx"
-Issues = "https://github.com/owallzz/cadx/issues"
 classifiers = [
   "Programming Language :: Rust",
   "Programming Language :: Python :: Implementation :: CPython",
   "License :: OSI Approved :: MIT License",
   "License :: OSI Approved :: Apache Software License",
 ]
+
+[project.urls]
+Homepage = "https://github.com/owallzz/cadx"
+Repository = "https://github.com/owallzz/cadx"
+Issues = "https://github.com/owallzz/cadx/issues"
 
 [tool.maturin]
 python-source = "python"
